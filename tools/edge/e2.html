@@ -1,0 +1,51 @@
+<!doctype html><html><head><title>Edge 2</title><style>
+*{box-sizing:border-box}
+.row{display:flex;gap:16px}.col{flex:1;border:1px solid #888;padding:8px}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.cell{background:#eef;padding:8px}
+.card{border:1px solid #999;border-radius:8px;padding:16px;max-width:320px;margin:16px auto}
+.hide{overflow:hidden;height:40px;border:1px solid #c00}
+.z1{position:relative;z-index:2;background:#ffc;width:200px;margin-bottom:-20px}
+.z2{background:#cff;padding:8px}
+.vh{visibility:hidden}.op{opacity:.4}.up{text-transform:uppercase}.cap{text-transform:capitalize}
+.sticky{position:sticky;top:0;background:#333;color:#fff;padding:4px}
+.fixedbar{position:fixed;bottom:0;left:0;right:0;background:#222;color:#fff;text-align:center}
+.neg{margin-left:-40px;background:#fdd}
+.minw{min-width:400px;background:#dfd}.maxw{max-width:200px;background:#ddf}
+.pct{width:50%;background:#ffd}
+.sp{display:flex;justify-content:space-between;align-items:center}
+.wrap{display:flex;flex-wrap:wrap;gap:8px}.chip{border:1px solid #777;border-radius:99px;padding:2px 10px}
+.colflex{display:flex;flex-direction:column;align-items:center;gap:4px;border:1px solid #aaa}
+.big{font-size:40px}.tiny{font-size:9px}
+a.btn{display:inline-block;background:#06c;color:#fff;padding:6px 14px;text-decoration:none;border-radius:4px}
+.mc p{margin:20px 0}
+</style></head><body>
+<div class="sticky">Sticky header bar</div>
+<h2>1. Flex columns</h2>
+<div class="row"><div class="col">First column with some text that wraps</div><div class="col">Second</div><div class="col">Third column<br>two lines</div></div>
+<h2>2. Grid</h2>
+<div class="grid"><div class="cell">one</div><div class="cell">two</div><div class="cell">three</div><div class="cell" style="grid-column:span 2">four spans two</div><div class="cell">five</div></div>
+<h2>3. Card centered</h2>
+<div class="card"><b>Card title</b><p>Card body text inside a rounded box with a max width.</p><a class="btn" href="#">Action</a></div>
+<h2>4. Overflow hidden</h2>
+<div class="hide">Line one<br>Line two<br>Line three hidden<br>Line four hidden</div>
+<h2>5. Overlap and z-index</h2>
+<div class="z1">on top (yellow)</div><div class="z2">underneath (cyan) text text text text text text text text</div>
+<h2>6. Visibility and opacity</h2>
+<p>a <span class="vh">INVISIBLE</span> b <span class="op">faded</span> <span class="up">upper</span> <span class="cap">capital words here</span> <span style="display:none">GONE</span></p>
+<h2>7. Widths</h2>
+<div class="neg">negative margin left</div><div class="minw">min-width 400px</div><div class="maxw">max-width 200px box with long text inside it</div><div class="pct">50 percent</div>
+<h2>8. Space between</h2>
+<div class="sp"><span>Left</span><span>Middle</span><a class="btn" href="#">Right button</a></div>
+<h2>9. Wrapping chips</h2>
+<div class="wrap"><span class="chip">alpha</span><span class="chip">beta</span><span class="chip">gamma</span><span class="chip">delta</span><span class="chip">epsilon</span><span class="chip">zeta</span><span class="chip">eta</span><span class="chip">theta</span><span class="chip">iota</span><span class="chip">kappa</span><span class="chip">lambda</span></div>
+<h2>10. Column flex centered</h2>
+<div class="colflex"><span>top</span><b>middle item</b><span>bottom</span></div>
+<h2>11. Font sizes</h2>
+<p><span class="big">Big text</span> normal <span class="tiny">tiny text</span> <sup>sup</sup> <sub>sub</sub> <code>code</code> <kbd>kbd</kbd> <mark>marked</mark> <del>deleted</del> <ins>inserted</ins></p>
+<h2>12. Margin collapse</h2>
+<div class="mc"><p>para one</p><p>para two</p><div><p>nested para three</p></div></div>
+<h2>13. Images</h2>
+<p>inline <img alt="broken image alt" src="nope.png"> and <img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIxMjAiIGhlaWdodD0iNjAiPjxyZWN0IHdpZHRoPSIxMjAiIGhlaWdodD0iNjAiIGZpbGw9IiMwNmMiLz48Y2lyY2xlIGN4PSI2MCIgY3k9IjMwIiByPSIyMCIgZmlsbD0iI2ZjMCIvPjwvc3ZnPg==" alt=""> end</p>
+<svg width="160" height="60" viewBox="0 0 160 60"><rect x="2" y="2" width="156" height="56" fill="none" stroke="currentColor" stroke-width="4"/><line x1="2" y1="2" x2="158" y2="58" stroke="red" stroke-width="4"/></svg>
+<div class="fixedbar">Fixed bottom bar</div>
+</body></html>

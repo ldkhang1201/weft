@@ -1,0 +1,23 @@
+[package]
+name = "weft"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+html5ever = "0.27"
+markup5ever_rcdom = "0.3"
+ureq = { version = "2", features = ["gzip", "brotli", "cookies"] }
+url = "2"
+encoding_rs = "0.8"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "ico"] }
+crossterm = "0.28"
+unicode-width = "0.2"
+base64 = "0.22"
+resvg = { version = "0.51.0", default-features = false }
+unicode-normalization = "0.1.26"
+
+[profile.dev]
+opt-level = 1
+
+[profile.release]
+opt-level = 3

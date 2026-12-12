@@ -1,0 +1,48 @@
+<!doctype html><html><head><title>Edge 1</title><style>
+.box{border:1px solid #888;padding:8px;margin:8px 0}
+.narrow{width:160px}
+.fl{float:left;width:120px;border:1px solid #c00;margin-right:16px}
+.ib{display:inline-block;border:1px solid #08c;padding:4px 8px;margin:2px}
+.rel{position:relative;border:1px solid #aaa;height:60px}
+.badge{position:absolute;top:0;right:0;background:#c00;color:#fff}
+.center{text-align:center}.right{text-align:right}
+.nowrap{white-space:nowrap}
+.rows td{border-bottom:1px solid #ccc;padding:2px 8px}
+</style></head><body>
+<h1>1. Long words</h1>
+<div class="box narrow">https://example.com/a/very/long/path/that/never/ends/and/has/no/spaces.html and Pneumonoultramicroscopicsilicovolcanoconiosis end</div>
+<h1>2. Pre</h1>
+<pre>fn main() {
+	let x = "a very long line of code that goes on and on and on and on and on and on and on and on and on and on";
+}</pre>
+<h1>3. Lists</h1>
+<ol start="9"><li>nine<ul><li>inner a<ol type="a"><li>deep one</li><li>deep two</li></ol></li><li>inner b</li></ul></li><li>ten</li><li>eleven with a long text that should wrap onto the next line and stay aligned with the text above it, not the marker</li></ol>
+<ul style="padding:0"><li>zero padding list item</li></ul>
+<h1>4. Tables</h1>
+<table border="1"><tr><th>A</th><th colspan="2">B and C</th></tr><tr><td rowspan="2">tall</td><td>b1</td><td>c1</td></tr><tr><td>b2</td><td>c2 with longer text here</td></tr></table>
+<table class="rows"><thead><tr><th>Name</th><th>Value</th></tr></thead><tbody><tr><td>alpha</td><td>1</td></tr><tr><td>beta</td><td>2</td></tr></tbody></table>
+<table border="1"><tr><td>outer<table border="1"><tr><td>inner 1</td><td>inner 2</td></tr></table></td><td>right</td></tr></table>
+<h1>5. Wide characters</h1>
+<p class="narrow box">日本語のテキストは折り返されるべきです。絵文字 😀 🎉 と cafe&#x301; combining.</p>
+<h1>6. Floats</h1>
+<div><div class="fl">floated box with text</div>Text that should flow to the right of the floated box and then continue below it when it gets long enough to pass the bottom of the float, which requires quite a few words in this paragraph so here are some more words to make it longer and longer.</div>
+<p style="clear:both">After clear.</p>
+<h1>7. Inline blocks</h1>
+<p>Before <span class="ib">one</span><span class="ib">two words</span><span class="ib">three<br>lines<br>here</span> after.</p>
+<h1>8. Forms and details</h1>
+<details><summary>Closed summary</summary><p>hidden text</p></details>
+<details open><summary>Open summary</summary><p>shown text</p></details>
+<form><input type="text" placeholder="name"> <input type="checkbox" checked> ok <input type="radio"> r <select><option>one</option><option selected>two</option></select> <textarea rows="2">line1
+line2</textarea> <button>Send</button></form>
+<h1>9. Positioned</h1>
+<div class="rel">relative box<span class="badge">badge</span></div>
+<h1>10. Alignment</h1>
+<p class="center">centered text</p><p class="right">right text</p>
+<div class="box narrow nowrap">this text must not wrap but the box is narrow</div>
+<h1>11. Misc</h1>
+<p>line<br><br><br>after three breaks</p><hr>
+<dl><dt>Term</dt><dd>Definition text</dd></dl>
+<blockquote>quote <blockquote>nested quote</blockquote></blockquote>
+<h1>12. Wide table</h1>
+<table border="1"><tr><td class="nowrap">column number one is long</td><td class="nowrap">column number two is long</td><td class="nowrap">column number three is long</td><td class="nowrap">column number four is long</td></tr></table>
+</body></html>
