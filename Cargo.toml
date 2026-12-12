@@ -1,7 +1,19 @@
 [package]
-name = "weft"
+name = "weft-browser"
 version = "0.1.0"
 edition = "2021"
+description = "Terminal web browser: fetches pages and renders HTML/CSS as text, ANSI art and half-block images"
+license = "MIT"
+repository = "https://github.com/ldkhang1201/weft"
+readme = "README.md"
+keywords = ["terminal", "tui", "browser", "html", "css"]
+categories = ["command-line-utilities"]
+exclude = ["tools"]
+
+# Crate is "weft-browser" (that name is taken on crates.io); the binary stays "weft".
+[[bin]]
+name = "weft"
+path = "src/main.rs"
 
 [dependencies]
 html5ever = "0.27"

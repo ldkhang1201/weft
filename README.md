@@ -1,0 +1,30 @@
+# weft
+
+A web browser for the terminal. weft fetches a page, parses the HTML/CSS with
+its own engine, and renders the result as styled text in your terminal —
+links, colors, tables, forms, and images (as terminal pixels, blocks, or
+ASCII).
+
+```sh
+cargo install weft-browser   # installs the `weft` binary
+```
+
+## Usage
+
+```sh
+weft example.com                     # interactive TUI
+weft --dump --width 100 example.com  # print the rendered page and exit
+weft --dump page.html                # render a local file, no network
+```
+
+Options: `--images pixels|ascii|blocks|off`, `--color always|auto|never`,
+`--light`, `--ascii` (plain ASCII output), `--width N`, `--user-agent S`.
+
+In the TUI, press `?` for the key list: `j/k` scroll, `f` follow links,
+`o` open an address, `H/L` back/forward, `/` find in page, `i` cycle image
+modes, `q` quit.
+
+## Status
+
+Early and experimental: it implements a useful subset of HTML5 and CSS
+(flexbox, grid, tables, floats), not the full web platform. No JavaScript.
