@@ -5,6 +5,7 @@ use crate::layout::{cwid, swidth};
 use crate::net::Fetcher;
 use crate::page::{self, ImgMode, Opts, Page};
 use crate::paint::{self, Canvas, Cell, Output, BOLD, CONT, FILLED};
+use crate::theme::{readable, Theme};
 use crate::values::Color;
 use crate::Args;
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEventKind};
@@ -45,6 +46,7 @@ struct App {
     opts: Opts,
     ascii: bool,
     truecolor: bool,
+    theme: Theme,
     hist: Vec<Entry>,
     cur: usize,
     out: Option<Output>,
@@ -100,39 +102,6 @@ const HELP: &[&str] = &[
     "",
     "press any key to close",
 ];
-
-fn c256(c: Color) -> u8 {
-    if c.r == c.g && c.g == c.b {
-        if c.r < 8 {
-            return 16;
-        }
-        if c.r > 248 {
-            return 231;
-        }
-        return 232 + ((c.r as u16 - 8) * 24 / 247) as u8;
-    }
-    let q = |v: u8| ((v as u16 * 5 + 127) / 255) as u8;
-    16 + 36 * q(c.r) + 6 * q(c.g) + q(c.b)
-}
-
-fn sgr(out: &mut String, fg: Color, bg: Color, attr: u8, tc: bool, last: &mut Option<(Color, Color, u8)>) {
-    if tc {
-        paint::sgr(out, fg, bg, attr, last);
-        return;
-    }
-    let attr = attr & 15;
-    if *last == Some((fg, bg, attr)) {
-        return;
-    }
-    out.push_str("\x1b[0");
-    for (bit, code) in [(1u8, ";1"), (2, ";3"), (4, ";4"), (8, ";9")] {
-        if attr & bit != 0 {
-            out.push_str(code);
-        }
-    }
-    out.push_str(&format!(";38;5;{};48;5;{}m", c256(fg), c256(bg)));
-    *last = Some((fg, bg, attr));
-}
 
 fn labels(n: usize) -> Vec<String> {
     let alpha: Vec<char> = "asdfghjklqwertyuiopzxcvbnm".chars().collect();
@@ -820,15 +789,15 @@ impl App {
         line.push_str(right);
         out.push_str(&format!("\x1b[{};1H", row + 1));
         let mut last = None;
-        sgr(out, fg, bg, 0, self.truecolor, &mut last);
+        paint::sgr(out, fg, bg, 0, self.truecolor, &mut last);
         out.push_str(&line);
     }
 
     fn draw(&self, so: &mut impl Write) -> std::io::Result<()> {
         let mut out = String::with_capacity((self.w * self.h * 12) as usize);
         out.push_str("\x1b[?2026h\x1b[?25l");
-        let bar_fg = Color::rgb(20, 20, 20);
-        let bar_bg = Color::rgb(200, 200, 205);
+        let bar_fg = self.theme.fg;
+        let bar_bg = self.theme.panel(0.14);
         let title = match self.page() {
             Some(p) if !p.title.is_empty() => format!(" weft  {}  {}", p.title, p.url),
             Some(p) => format!(" weft  {}", p.url),
@@ -848,7 +817,7 @@ impl App {
         };
         let (dfg, dbg) = match &self.out {
             Some(o) => (o.canvas.fg, o.canvas.bg),
-            None => (Color::rgb(220, 220, 220), Color::rgb(18, 18, 18)),
+            None => (self.theme.fg, self.theme.bg),
         };
         for vy in 0..vh {
             out.push_str(&format!("\x1b[{};1H", vy + 2));
@@ -857,8 +826,9 @@ impl App {
             let mut vx = 0;
             while vx < self.w {
                 let cell = self.cell_at(vx, vy).unwrap_or(Cell { ch: ' ', fg: dfg, bg: dbg, attr: FILLED, line: 0, target: 0, img: 0 });
+                let (mut fg, mut bg) = self.theme.colors(&cell, dbg);
                 if cell.img != 0 {
-                    paint::sgr(&mut out, cell.fg, cell.bg, 0, &mut last);
+                    paint::sgr(&mut out, fg, bg, 0, true, &mut last);
                     crate::pix::cell(&mut out, (cell.img >> 12) as usize - 1, (cell.img & 0xfff) as usize - 1);
                     vx += 1;
                     continue;
@@ -867,7 +837,7 @@ impl App {
                     vx += 1;
                     continue;
                 }
-                let (mut fg, mut bg, attr) = (cell.fg, cell.bg, cell.attr);
+                let attr = cell.attr;
                 for (i, m) in self.matches.iter().enumerate() {
                     if m.0 == py && vx + self.sx >= m.1 && vx + self.sx <= m.2 {
                         fg = Color::rgb(0, 0, 0);
@@ -876,10 +846,10 @@ impl App {
                 }
                 let ch = Canvas::char_at(&cell, self.ascii);
                 if cwid(ch) == 2 && vx + 1 >= self.w {
-                    sgr(&mut out, fg, bg, attr, self.truecolor, &mut last);
+                    paint::sgr(&mut out, fg, bg, attr, self.truecolor, &mut last);
                     out.push(' ');
                 } else {
-                    sgr(&mut out, fg, bg, attr, self.truecolor, &mut last);
+                    paint::sgr(&mut out, fg, bg, attr, self.truecolor, &mut last);
                     out.push(ch);
                 }
                 vx += 1;
@@ -888,7 +858,7 @@ impl App {
         for (x, y, l) in &hints {
             out.push_str(&format!("\x1b[{};{}H", y + 2, x + 1));
             let mut last = None;
-            sgr(&mut out, Color::rgb(0, 0, 0), Color::rgb(255, 215, 0), BOLD, self.truecolor, &mut last);
+            paint::sgr(&mut out, Color::rgb(0, 0, 0), Color::rgb(255, 215, 0), BOLD, self.truecolor, &mut last);
             let room = (self.w - x).max(0) as usize;
             out.extend(l.chars().take(room));
         }
@@ -900,8 +870,8 @@ impl App {
             }
             _ => {}
         }
-        let status_fg = Color::rgb(230, 230, 230);
-        let status_bg = Color::rgb(40, 40, 46);
+        let status_fg = self.theme.fg;
+        let status_bg = self.theme.panel(0.08);
         let mut cursor_at = None;
         match &self.mode {
             Mode::Prompt(kind, text) => {
@@ -936,9 +906,9 @@ impl App {
                     None => String::new(),
                 };
                 if self.status.is_empty() {
-                    self.bar(&mut out, self.h - 1, KEYS, &right, Color::rgb(150, 150, 158), status_bg);
+                    self.bar(&mut out, self.h - 1, KEYS, &right, readable(self.theme.panel(0.72), status_bg, 4.5), status_bg);
                 } else {
-                    self.bar(&mut out, self.h - 1, &format!(" {}", self.status), &right, Color::rgb(255, 220, 120), status_bg);
+                    self.bar(&mut out, self.h - 1, &format!(" {}", self.status), &right, readable(Color::rgb(255, 197, 80), status_bg, 4.5), status_bg);
                 }
             }
         }
@@ -961,13 +931,13 @@ impl App {
         };
         let x0 = ((self.w - inner_w - 4) / 2).max(0);
         let y0 = ((vh - rows - 2) / 2).max(0) + 1;
-        let fg = Color::rgb(235, 235, 235);
-        let bg = Color::rgb(45, 45, 55);
-        let hl = Color::rgb(90, 110, 190);
+        let fg = self.theme.fg;
+        let bg = self.theme.panel(0.10);
+        let hl = Color::rgb(92, 142, 229).fade(0.42).over(bg);
         let put = |out: &mut String, y: i32, text: String, bg: Color| {
             out.push_str(&format!("\x1b[{};{}H", y + 1, x0 + 1));
             let mut last = None;
-            sgr(out, fg, bg, 0, self.truecolor, &mut last);
+            paint::sgr(out, readable(fg, bg, 4.5), bg, 0, self.truecolor, &mut last);
             out.push_str(&text);
         };
         let dash = if self.ascii { "-" } else { "─" };
@@ -1000,7 +970,7 @@ fn restore() {
     let _ = terminal::disable_raw_mode();
 }
 
-pub fn run(args: &Args, start: Url) -> Result<(), String> {
+pub fn run(args: &Args, start: Url, theme: Theme) -> Result<(), String> {
     let (tx, rx) = channel();
     let (w, h) = terminal::size().map_err(|e| e.to_string())?;
     let tc = std::env::var("COLORTERM").map(|v| v.contains("truecolor") || v.contains("24bit")).unwrap_or(false)
@@ -1010,6 +980,7 @@ pub fn run(args: &Args, start: Url) -> Result<(), String> {
         opts: args.opts,
         ascii: args.ascii,
         truecolor: tc,
+        theme,
         hist: Vec::new(),
         cur: 0,
         out: None,

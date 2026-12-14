@@ -39,6 +39,7 @@ pub enum ImgMode {
 pub struct Opts {
     pub images: ImgMode,
     pub dark: bool,
+    pub terminal_colors: bool,
     pub pinned: bool,
     pub aspect: f32,
 }
@@ -462,7 +463,11 @@ pub fn render(
     if let Some(c) = html_bg {
         bg = c.over(bg);
         skip.push(html);
-    } else if let Some(body) = page.doc.find_tag("body") {
+    }
+    // In terminal output both root backgrounds belong to the page surface.
+    // Keep their composite for blending and leave nested panels distinct.
+    let body = page.doc.find_tag("body");
+    if let Some(body) = body.filter(|_| html_bg.is_none() || opts.terminal_colors) {
         if let Some(c) = styles.styles[body].as_ref().map(|s| s.background()).filter(|c| c.a > 0) {
             bg = c.over(bg);
             skip.push(body);
@@ -480,7 +485,7 @@ pub fn render(
         vh,
         opts.images == ImgMode::Blocks,
         opts.pinned,
-        page.doc.find_tag("body").and_then(|b| styles.styles[b].as_ref().map(|s| s.font_size)).unwrap_or(16.0).max(8.0),
+        body.and_then(|b| styles.styles[b].as_ref().map(|s| s.font_size)).unwrap_or(16.0).max(8.0),
         if opts.images == ImgMode::Pixels { pix } else { None },
     ))
 }

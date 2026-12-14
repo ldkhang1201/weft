@@ -15,10 +15,12 @@ mod selector;
 mod style;
 mod svg;
 mod table;
+mod theme;
 mod tui;
 mod values;
 
 use page::{ImgMode, Opts};
+use theme::Theme;
 use std::io::{IsTerminal, Write};
 use url::Url;
 
@@ -31,7 +33,7 @@ Options:
   --width <N>          Page width in characters (default: terminal width)
   --images <MODE>      pixels (default where the terminal supports it), ascii, blocks, or off
   --color <WHEN>       auto (default), always, or never (for --dump)
-  --light              Tell sites you prefer a light theme (default: dark)
+  --light, --dark      Override the site color scheme (default: follow terminal)
   --ascii              Use only plain ASCII characters for lines and bullets
   --user-agent <S>     Identify to sites as S
   -h, --help           Show this help
@@ -68,6 +70,7 @@ pub struct Args {
     pub dump: bool,
     pub width: Option<i32>,
     pub opts: Opts,
+    scheme: Option<bool>,
     pub color: String,
     pub ascii: bool,
     pub format: String,
@@ -81,7 +84,8 @@ fn parse_args() -> Result<Args, String> {
         url: None,
         dump: false,
         width: None,
-        opts: Opts { images: ImgMode::Ascii, dark: true, pinned: true, aspect: 0.5 },
+        opts: Opts { images: ImgMode::Ascii, dark: true, terminal_colors: true, pinned: true, aspect: 0.5 },
+        scheme: None,
         color: "auto".into(),
         ascii: false,
         format: String::new(),
@@ -106,7 +110,8 @@ fn parse_args() -> Result<Args, String> {
                 }
             }
             "--color" => a.color = val("--color")?,
-            "--light" => a.opts.dark = false,
+            "--light" => a.scheme = Some(false),
+            "--dark" => a.scheme = Some(true),
             "--ascii" => a.ascii = true,
             "--format" => a.format = val("--format")?,
             "--keys" => a.keys = val("--keys")?,
@@ -142,7 +147,7 @@ pub fn to_url(s: &str) -> Result<Url, String> {
     Url::parse(&format!("https://{}", s)).map_err(|e| format!("{}: {}", s, e))
 }
 
-fn dump(args: &Args, url: Url) -> Result<(), String> {
+fn dump(args: &Args, url: Url, theme: Theme) -> Result<(), String> {
     let f = net::Fetcher::new(&args.ua);
     let mut pg = page::load(&f, &url, None)?;
     for _ in 0..3 {
@@ -168,14 +173,9 @@ fn dump(args: &Args, url: Url) -> Result<(), String> {
     let images = if args.opts.images == ImgMode::Pixels { ImgMode::Ascii } else { args.opts.images };
     let opts = Opts { pinned: false, images, ..args.opts };
     let out = page::render(&pg, width.max(10), 40, &opts, None).ok_or("page has no content")?;
-    let color = match args.color.as_str() {
-        "always" => true,
-        "never" => false,
-        _ => tty,
-    };
     let text = match args.format.as_str() {
         "html" => out.canvas.to_html(),
-        _ if color => out.canvas.to_ansi(args.ascii),
+        _ if opts.terminal_colors => out.canvas.to_ansi(args.ascii, theme),
         _ => out.canvas.to_text(args.ascii),
     };
     let mut so = std::io::stdout().lock();
@@ -190,7 +190,7 @@ fn main() {
 }
 
 fn run() -> i32 {
-    let args = match parse_args() {
+    let mut args = match parse_args() {
         Ok(a) => a,
         Err(e) => {
             eprintln!("weft: {}", e);
@@ -208,7 +208,14 @@ fn run() -> i32 {
             return 2;
         }
     };
-    let res = if args.dump || !std::io::stdout().is_terminal() { dump(&args, url) } else { tui::run(&args, url) };
+    let tty = std::io::stdout().is_terminal();
+    let interactive = !args.dump && tty;
+    let ansi = args.color == "always" || (tty && args.color != "never");
+    args.opts.terminal_colors = interactive || (args.format != "html" && ansi);
+    let query = tty && std::io::stdin().is_terminal() && args.opts.terminal_colors;
+    let theme = Theme::detect(query, args.scheme);
+    args.opts.dark = args.scheme.unwrap_or(theme.dark);
+    let res = if interactive { tui::run(&args, url, theme) } else { dump(&args, url, theme) };
     if let Err(e) = res {
         eprintln!("weft: {}", e);
         return 1;

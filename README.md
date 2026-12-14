@@ -29,7 +29,13 @@ weft --dump page.html                # render a local file, no network
 ```
 
 Options: `--images pixels|ascii|blocks|off`, `--color always|auto|never`,
-`--light`, `--ascii` (plain ASCII output), `--width N`, `--user-agent S`.
+`--light`, `--dark`, `--ascii` (plain ASCII output), `--width N`, `--user-agent S`.
+
+Weft uses your terminal's default background and text colors. At startup it
+checks the terminal palette to choose a light or dark site theme and adjust
+link, border, and panel contrast. If the terminal can't report its colors,
+Weft checks `COLORFGBG` and otherwise assumes a dark background. Use `--light`
+or `--dark` to override the site's `prefers-color-scheme` setting.
 
 In the TUI, press `?` for the key list: `j/k` scroll, `f` follow links,
 `o` open an address, `H/L` back/forward, `/` find in page, `i` cycle image

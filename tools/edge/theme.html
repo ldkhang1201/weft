@@ -1,0 +1,21 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Terminal theme</title>
+<style>
+html { background: #222436 }
+body { background: #fff; color: #111 }
+.dark { display: none }
+@media (prefers-color-scheme: dark) {
+  .light { display: none }
+  .dark { display: block }
+}
+aside { background: #f2f2f2; color: #737373; padding: 16px }
+pre { background: #222436; color: #e9e9ee; padding: 16px }
+a { color: #143577 }
+</style>
+<h1>Terminal palette</h1>
+<p class="light">Light scheme</p>
+<p class="dark">Dark scheme</p>
+<p>Body text and a <a href="#panel">blue link</a> with <mark>highlighting</mark>.</p>
+<aside id="panel">A pale panel with muted text</aside>
+<pre><span style="color:#89ddff">let</span> x = <span style="color:#ff9e64">3</span>;</pre>

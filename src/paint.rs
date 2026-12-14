@@ -11,6 +11,7 @@ pub const UNDER: u8 = 4;
 pub const STRIKE: u8 = 8;
 pub const CONT: u8 = 16;
 pub const FILLED: u8 = 32;
+pub const IMAGE: u8 = 64;
 
 const LU: u8 = 1;
 const LD: u8 = 2;
@@ -222,7 +223,7 @@ impl Canvas {
             }
             cell.ch = ch;
             cell.fg = fg;
-            cell.attr &= FILLED;
+            cell.attr = (cell.attr & FILLED) | IMAGE;
             cell.line = 0;
             cell.img = 0;
             if target != 0 {
@@ -320,7 +321,7 @@ impl Canvas {
         out
     }
 
-    pub fn to_ansi(&self, ascii: bool) -> String {
+    pub fn to_ansi(&self, ascii: bool, theme: crate::theme::Theme) -> String {
         let mut out = String::new();
         for row in &self.rows {
             let mut last: Option<(Color, Color, u8)> = None;
@@ -328,7 +329,8 @@ impl Canvas {
                 if cell.attr & CONT != 0 {
                     continue;
                 }
-                sgr(&mut out, cell.fg, cell.bg, cell.attr, &mut last);
+                let (fg, bg) = theme.colors(cell, self.bg);
+                sgr(&mut out, fg, bg, cell.attr, true, &mut last);
                 out.push(Canvas::char_at(cell, ascii));
             }
             out.push_str("\x1b[0m\n");
@@ -374,7 +376,26 @@ impl Canvas {
     }
 }
 
-pub fn sgr(out: &mut String, fg: Color, bg: Color, attr: u8, last: &mut Option<(Color, Color, u8)>) {
+fn c256(c: Color) -> u8 {
+    // Keep subtle terminal panel tints on the gray ramp. The xterm cube
+    // starts at 0, 95, 135, ... and would turn most dark shades into black.
+    if c.r.max(c.g).max(c.b) - c.r.min(c.g).min(c.b) < 16 {
+        let gray = (c.lum() * 255.0).round() as u8;
+        return match gray {
+            0..=3 => 16,
+            247..=255 => 231,
+            _ => 232 + (gray - 3) / 10,
+        };
+    }
+    let q = |v: u8| match v {
+        0..=47 => 0,
+        48..=114 => 1,
+        _ => 2 + (v - 115) / 40,
+    };
+    16 + 36 * q(c.r) + 6 * q(c.g) + q(c.b)
+}
+
+pub fn sgr(out: &mut String, fg: Color, bg: Color, attr: u8, truecolor: bool, last: &mut Option<(Color, Color, u8)>) {
     let attr = attr & (BOLD | ITALIC | UNDER | STRIKE);
     if *last == Some((fg, bg, attr)) {
         return;
@@ -392,7 +413,17 @@ pub fn sgr(out: &mut String, fg: Color, bg: Color, attr: u8, last: &mut Option<(
     if attr & STRIKE != 0 {
         out.push_str(";9");
     }
-    out.push_str(&format!(";38;2;{};{};{};48;2;{};{};{}m", fg.r, fg.g, fg.b, bg.r, bg.g, bg.b));
+    use std::fmt::Write;
+    for (code, color) in [(38, fg), (48, bg)] {
+        if color.a == 0 {
+            let _ = write!(out, ";{}", code + 1);
+        } else if truecolor {
+            let _ = write!(out, ";{code};2;{};{};{}", color.r, color.g, color.b);
+        } else {
+            let _ = write!(out, ";{code};5;{}", c256(color));
+        }
+    }
+    out.push('m');
     *last = Some((fg, bg, attr));
 }
 
