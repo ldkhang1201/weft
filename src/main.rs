@@ -6,6 +6,7 @@ mod forms;
 mod grid;
 mod image;
 mod layout;
+mod math;
 mod net;
 mod page;
 mod paint;

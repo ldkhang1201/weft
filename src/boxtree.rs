@@ -194,6 +194,15 @@ impl<'a> Builder<'a> {
     }
 
     fn children(&mut self, node: NodeId, st: &Rc<Style>, out: &mut Vec<Child>, flex_parent: bool, bg: Option<Color>) {
+        if let Some(text) = crate::math::text(self.doc, node) {
+            // KaTeX uses nowrap for display equations. Let them wrap at operators.
+            let mut style = st.clone();
+            if st.white_space == WhiteSpace::Nowrap {
+                Rc::make_mut(&mut style).white_space = WhiteSpace::Normal;
+            }
+            out.push(Child::Item(Item::Text { text, style, node, bg }));
+            return;
+        }
         for c in self.kids(node) {
             match &self.doc.nodes[c].data {
                 NodeData::Text(t) => {

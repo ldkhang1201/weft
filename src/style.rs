@@ -1523,7 +1523,8 @@ html, body, div, p, h1, h2, h3, h4, h5, h6, ul, ol, dl, dt, dd, blockquote, pre,
 address, article, aside, footer, header, hgroup, main, nav, section, figure, figcaption, details, summary,
 center, dir, menu, hr, search, optgroup, listing, plaintext, xmp { display: block }
 head, script, style, template, title, meta, link, base, datalist, param, source, track, area, noembed,
-noframes, rp, canvas, object, embed, map, math { display: none }
+noframes, rp, canvas, object, embed, map { display: none }
+math[display=block], .katex-display { display: block; text-align: center }
 [hidden] { display: none }
 dialog:not([open]) { display: none }
 dialog { display: block }
