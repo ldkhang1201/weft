@@ -12,8 +12,9 @@ curl -fsSL https://raw.githubusercontent.com/ldkhang1201/weft/main/install.sh | 
 Prebuilt binaries for macOS and Linux (x86_64, arm64) are on the
 [releases page](https://github.com/ldkhang1201/weft/releases). Set
 `WEFT_INSTALL_DIR` to change the install location (default `~/.local/bin`) or
-`WEFT_VERSION=v0.1.0` to pin a version. With a Rust toolchain you can also
-build from source:
+`WEFT_VERSION=v0.1.0` to pin a version. To uninstall, run `weft --uninstall`.
+
+With a Rust toolchain you can also build from source:
 
 ```sh
 cargo install --git https://github.com/ldkhang1201/weft

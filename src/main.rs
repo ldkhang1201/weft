@@ -35,7 +35,32 @@ Options:
   --user-agent <S>     Identify to sites as S
   -h, --help           Show this help
   -V, --version        Show the version
+  --uninstall          Remove the weft binary from this machine
 ";
+
+fn uninstall() -> ! {
+    let exe = match std::env::current_exe().and_then(|p| p.canonicalize()) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("weft: cannot locate the weft binary: {}", e);
+            std::process::exit(1);
+        }
+    };
+    if exe.components().any(|c| c.as_os_str() == ".cargo") {
+        eprintln!("weft was installed with cargo; run: cargo uninstall weft-browser");
+        std::process::exit(1);
+    }
+    match std::fs::remove_file(&exe) {
+        Ok(()) => {
+            println!("Removed {}", exe.display());
+            std::process::exit(0);
+        }
+        Err(e) => {
+            eprintln!("weft: cannot remove {}: {}", exe.display(), e);
+            std::process::exit(1);
+        }
+    }
+}
 
 pub struct Args {
     pub url: Option<String>,
@@ -93,6 +118,7 @@ fn parse_args() -> Result<Args, String> {
                 println!("weft {}", env!("CARGO_PKG_VERSION"));
                 std::process::exit(0);
             }
+            "--uninstall" => uninstall(),
             s if s.starts_with('-') && s.len() > 1 => return Err(format!("unknown option: {}", s)),
             _ => a.url = Some(arg),
         }
