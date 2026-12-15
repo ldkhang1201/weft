@@ -228,6 +228,7 @@ impl App {
     }
 
     fn load(&mut self, url: Url, post: Option<String>, remember: bool) {
+        self.strip.in_flight.clear();
         self.epoch += 1;
         let epoch = self.epoch;
         let tx = self.tx.clone();
@@ -278,6 +279,10 @@ impl App {
     }
 
     fn reset_pix(&mut self) {
+        if matches!(self.loading, Some(Loading::Pdf)) {
+            self.epoch += 1;
+            self.loading = None;
+        }
         self.strip.clear(&mut self.outbox, self.tmux);
         let ids = self.pix.borrow_mut().reset();
         for id in ids {
@@ -1214,6 +1219,8 @@ pub fn run(args: &Args, start: Option<Url>, theme: Theme) -> Result<(), String> 
                 app.rerender();
                 dirty = true;
             }
+            let (streaming, placed) = app.pdf_upload_step();
+            dirty |= placed;
             if !app.outbox.is_empty() {
                 so.write_all(&app.outbox)?;
                 app.outbox.clear();
@@ -1228,7 +1235,15 @@ pub fn run(args: &Args, start: Option<Url>, theme: Theme) -> Result<(), String> 
                 let _ = app.checkpoint();
                 save_at = None;
             }
-            let wait = if app.loading.is_some() || app.relayout_at.is_some() || !app.replay.is_empty() { 40 } else { 250 };
+            let wait = if streaming {
+                0
+            } else if matches!(app.loading, Some(Loading::Pdf)) {
+                10
+            } else if app.loading.is_some() || app.relayout_at.is_some() || !app.replay.is_empty() {
+                40
+            } else {
+                250
+            };
             if !event::poll(Duration::from_millis(wait))? {
                 continue;
             }

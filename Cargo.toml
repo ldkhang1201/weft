@@ -1,6 +1,6 @@
 [package]
 name = "weft-browser"
-version = "1.5.3"
+version = "1.5.4"
 edition = "2021"
 description = "Terminal web browser that renders HTML/CSS as styled text and pixel images"
 license = "MIT"

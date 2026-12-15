@@ -428,11 +428,18 @@ pub struct Output {
 }
 
 // Each placement has its own row coordinates, even when the viewport spans pages.
-pub fn image_pages(width: i32, pages: impl Iterator<Item = (u32, i32, i32)>) -> Output {
+pub fn image_pages(width: i32, pages: impl Iterator<Item = (usize, u32, i32, i32)>) -> Output {
     let mut canvas = Canvas::new(width, Color::TRANSPARENT, Color::TRANSPARENT, false);
     let clip = Clip { x0: 0, y0: 0, x1: canvas.w, y1: MAX_ROWS };
     let mut top = 0;
-    for (id, cols, rows) in pages {
+    for (number, id, cols, rows) in pages {
+        if id == 0 {
+            let label = format!("Rendering page {number}…");
+            let x = ((canvas.w - swidth(&label)) / 2).max(0);
+            canvas.text(x, top + rows / 2, &label, canvas.fg, 0, None, 0, &clip);
+            top += rows;
+            continue;
+        }
         let left = (canvas.w - cols) / 2;
         for y in 0..rows {
             for x in 0..cols {

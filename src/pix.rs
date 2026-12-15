@@ -113,23 +113,29 @@ pub fn transmit(out: &mut Vec<u8>, p: &Pending, cell_w: i32, cell_h: i32, tmux: 
     let Some(png) = p.img.png((p.cols * cell_w).clamp(16, 1600) as u32, (p.rows * cell_h).clamp(16, 1600) as u32) else {
         return;
     };
-    transmit_png(out, &png, p.id, p.cols, p.rows, tmux);
+    let mut sent = 0;
+    while !transmit_png_part(out, &png, p.id, p.cols, p.rows, tmux, &mut sent) {}
 }
 
-pub fn transmit_png(out: &mut Vec<u8>, png: &[u8], id: u32, cols: i32, rows: i32, tmux: bool) {
-    let b64 = base64::engine::general_purpose::STANDARD.encode(png);
-    let chunks: Vec<&[u8]> = b64.as_bytes().chunks(4096).collect();
-    for (i, chunk) in chunks.iter().enumerate() {
-        let more = if i + 1 < chunks.len() { 1 } else { 0 };
-        let mut body = if i == 0 {
-            format!("a=t,f=100,t=d,i={},q=2,m={};", id, more).into_bytes()
+// 3072 raw bytes encode to one full 4096-byte Kitty chunk without padding.
+pub fn transmit_png_part(out: &mut Vec<u8>, png: &[u8], id: u32, cols: i32, rows: i32, tmux: bool, sent: &mut usize) -> bool {
+    for chunk in png[*sent..].chunks(3072).take(16) {
+        let first = *sent == 0;
+        *sent += chunk.len();
+        let more = u8::from(*sent < png.len());
+        let mut body = if first {
+            format!("a=t,f=100,t=d,i={id},q=2,m={more};")
         } else {
-            format!("m={};", more).into_bytes()
+            format!("m={more};")
         };
-        body.extend_from_slice(chunk);
-        apc(out, &body, tmux);
+        base64::engine::general_purpose::STANDARD.encode_string(chunk, &mut body);
+        apc(out, body.as_bytes(), tmux);
     }
-    apc(out, format!("a=p,U=1,i={},c={},r={},q=2", id, cols, rows).as_bytes(), tmux);
+    if *sent < png.len() {
+        return false;
+    }
+    apc(out, format!("a=p,U=1,i={id},c={cols},r={rows},q=2").as_bytes(), tmux);
+    true
 }
 
 pub fn delete(out: &mut Vec<u8>, id: u32, tmux: bool) {
