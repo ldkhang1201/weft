@@ -43,6 +43,12 @@ struct Entry {
     scroll: i32,
 }
 
+struct ScrollBurst {
+    step: i32,
+    last: Instant,
+    repeats: u8,
+}
+
 struct App {
     fetcher: Fetcher,
     opts: Opts,
@@ -56,6 +62,7 @@ struct App {
     h: i32,
     sx: i32,
     sy: i32,
+    scroll_burst: Option<ScrollBurst>,
     mode: Mode,
     status: String,
     update: Option<(String, Instant)>,
@@ -96,7 +103,8 @@ const WELCOME: &[&str] = &[
 const HELP: &[&str] = &[
     "weft keys",
     "",
-    "j / k, arrows      scroll one line",
+    "j / k, up/down     tap for one line, hold to accelerate",
+    "mouse wheel        scroll faster with rapid turns",
     "d / u              scroll half a page",
     "space / b          scroll a full page",
     "g / G              top / bottom",
@@ -168,6 +176,21 @@ impl App {
 
     fn scroll_to(&mut self, y: i32) {
         self.sy = y.clamp(0, self.max_scroll());
+    }
+
+    fn scroll_lines(&mut self, step: i32) {
+        let now = Instant::now();
+        // The signed step distinguishes both direction and keyboard vs wheel.
+        let repeats = match &self.scroll_burst {
+            Some(b) if b.step == step && now.duration_since(b.last) < Duration::from_millis(120) => {
+                b.repeats.saturating_add(1)
+            }
+            _ => 0,
+        };
+        // Keep the first two inputs precise, then add a line every two repeats.
+        let extra = i32::from(repeats / 2).min((self.view_h() / 6).clamp(1, 6));
+        self.scroll_to(self.sy + step + step.signum() * extra);
+        self.scroll_burst = Some(ScrollBurst { step, last: now, repeats });
     }
 
     fn navigate(&mut self, url: Url, post: Option<String>) {
@@ -280,6 +303,7 @@ impl App {
                         self.cur = self.hist.len() - 1;
                         self.sy = 0;
                         self.sx = 0;
+                        self.scroll_burst = None;
                         self.mode = Mode::Normal;
                         if urls.is_empty() {
                             self.loading = None;
@@ -718,8 +742,8 @@ impl App {
                 match k.code {
                     KeyCode::Char('c') if ctrl => self.quit = true,
                     KeyCode::Char('q') => self.quit = true,
-                    KeyCode::Char('j') | KeyCode::Down => self.scroll_to(self.sy + 1),
-                    KeyCode::Char('k') | KeyCode::Up => self.scroll_to(self.sy - 1),
+                    KeyCode::Char('j') | KeyCode::Down => return self.scroll_lines(1),
+                    KeyCode::Char('k') | KeyCode::Up => return self.scroll_lines(-1),
                     KeyCode::Char('d') => self.scroll_to(self.sy + page / 2),
                     KeyCode::Char('u') => self.scroll_to(self.sy - page / 2),
                     KeyCode::Char(' ') | KeyCode::PageDown => self.scroll_to(self.sy + page - 1),
@@ -790,6 +814,8 @@ impl App {
                 }
             }
         }
+        // Only the line-scroll keys return early and continue a burst.
+        self.scroll_burst = None;
     }
 
     fn bar(&self, out: &mut String, row: i32, text: &str, right: &str, fg: Color, bg: Color) {
@@ -1023,6 +1049,7 @@ pub fn run(args: &Args, start: Option<Url>, theme: Theme) -> Result<(), String> 
         h: h as i32,
         sx: 0,
         sy: 0,
+        scroll_burst: None,
         mode: Mode::Normal,
         status: String::new(),
         update: None,
@@ -1125,9 +1152,10 @@ pub fn run(args: &Args, start: Option<Url>, theme: Theme) -> Result<(), String> 
                 match event::read()? {
                     Event::Key(k) if k.kind != KeyEventKind::Release => app.on_key(k),
                     Event::Mouse(m) => match m.kind {
-                        MouseEventKind::ScrollDown => app.scroll_to(app.sy + 3),
-                        MouseEventKind::ScrollUp => app.scroll_to(app.sy - 3),
+                        MouseEventKind::ScrollDown => app.scroll_lines(3),
+                        MouseEventKind::ScrollUp => app.scroll_lines(-3),
                         MouseEventKind::Down(MouseButton::Left) => {
+                            app.scroll_burst = None;
                             if matches!(app.mode, Mode::Normal) && m.row >= 1 {
                                 let t = app.cell_at(m.column as i32, m.row as i32 - 1).map(|c| c.target).unwrap_or(0);
                                 if t != 0 {
@@ -1141,6 +1169,7 @@ pub fn run(args: &Args, start: Option<Url>, theme: Theme) -> Result<(), String> 
                         _ => {}
                     },
                     Event::Resize(nw, nh) => {
+                        app.scroll_burst = None;
                         app.w = fixed_w.unwrap_or(nw as i32).min(nw as i32);
                         app.h = nh as i32;
                         app.measure_cells();

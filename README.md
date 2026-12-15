@@ -53,7 +53,11 @@ weft --dump page.html                # render a local file, no network
 Run `weft` in a terminal, type a query, and press Enter to search DuckDuckGo
 Lite. On any page, press `s` to start another search. Press Esc to cancel.
 
-Scroll with `j` and `k`. To open a result, click its title or press `f` and
+Tap `j`, `k`, or the up/down arrows to scroll one line. Hold a key or
+scroll the wheel quickly to speed up. Pause or reverse direction to
+return to the normal speed.
+
+To open a result, click its title or press `f` and
 type the letters shown beside it. Press `H` to return to the results or
 `L` to go forward. Use `/` to find text on the current page.
 
