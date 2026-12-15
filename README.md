@@ -20,6 +20,26 @@ With a Rust toolchain you can also build from source:
 cargo install --git https://github.com/ldkhang1201/weft
 ```
 
+## Updates
+
+```sh
+weft --check-update   # compare your version with the latest GitHub release
+weft --update         # install the release if it is newer
+```
+
+On macOS and Linux (x86_64 and arm64), `--update` downloads the archive for
+your platform and checks its SHA256 against the release's `SHA256SUMS`.
+It stages the new binary in the install directory and replaces the running
+executable in one rename. The next launch uses the new version.
+
+If your version predates `--update`, rerun the installer above. For a Cargo
+installation, rerun the `cargo install` command you used to install Weft.
+
+The TUI checks GitHub in the background at startup and briefly shows a
+notice when an update is available. It caches the latest version for 24
+hours. Set `WEFT_NO_UPDATE_CHECK=1` to disable background checks. The two
+commands above always check GitHub directly. Dump mode skips update checks.
+
 ## Usage
 
 ```sh

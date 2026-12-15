@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 use url::Url;
 
 enum Msg {
+    Update(String),
     Loaded(u64, Box<Result<(Page, Vec<String>), String>>),
     Image(u64, String, Arc<Img>),
     Done(u64),
@@ -57,6 +58,7 @@ struct App {
     sy: i32,
     mode: Mode,
     status: String,
+    update: Option<(String, Instant)>,
     loading: Option<String>,
     epoch: u64,
     tx: Sender<Msg>,
@@ -249,6 +251,7 @@ impl App {
 
     fn on_msg(&mut self, msg: Msg) {
         match msg {
+            Msg::Update(message) => self.update = Some((message, Instant::now() + Duration::from_secs(8))),
             Msg::Loaded(epoch, res) => {
                 if epoch != self.epoch {
                     return;
@@ -817,11 +820,16 @@ impl App {
         out.push_str("\x1b[?2026h\x1b[?25l");
         let bar_fg = self.theme.fg;
         let bar_bg = self.theme.panel(0.14);
-        let title = match self.page() {
-            Some(p) if !p.title.is_empty() => format!(" weft  {}  {}", p.title, p.url),
-            Some(p) => format!(" weft  {}", p.url),
-            None => " weft".to_string(),
-        };
+        let mut title = " weft".to_string();
+        if let Some((message, _)) = &self.update {
+            title.push_str(&format!("  [{message}]"));
+        }
+        if let Some(p) = self.page() {
+            if !p.title.is_empty() {
+                title.push_str(&format!("  {}", p.title));
+            }
+            title.push_str(&format!("  {}", p.url));
+        }
         let progress = self.out.as_ref().map(|o| {
             let max = self.max_scroll();
             let pct = if max > 0 { self.sy * 100 / max } else { 100 };
@@ -1017,6 +1025,7 @@ pub fn run(args: &Args, start: Option<Url>, theme: Theme) -> Result<(), String> 
         sy: 0,
         mode: Mode::Normal,
         status: String::new(),
+        update: None,
         loading: None,
         epoch: 0,
         tx,
@@ -1052,6 +1061,14 @@ pub fn run(args: &Args, start: Option<Url>, theme: Theme) -> Result<(), String> 
         restore();
         hook(info);
     }));
+    if std::env::var_os("WEFT_NO_UPDATE_CHECK").is_none() {
+        let tx = app.tx.clone();
+        let _ = std::thread::Builder::new().spawn(move || {
+            if let Some(message) = crate::update::notification() {
+                let _ = tx.send(Msg::Update(message));
+            }
+        });
+    }
     match start {
         Some(url) => app.navigate(url, None),
         None => app.mode = Mode::Prompt(Prompt::Search, String::new()),
@@ -1062,6 +1079,10 @@ pub fn run(args: &Args, start: Option<Url>, theme: Theme) -> Result<(), String> 
         while !app.quit {
             while let Ok(msg) = app.rx.try_recv() {
                 app.on_msg(msg);
+                dirty = true;
+            }
+            if app.update.as_ref().is_some_and(|(_, until)| Instant::now() >= *until) {
+                app.update = None;
                 dirty = true;
             }
             if !app.replay.is_empty() && app.loading.is_none() {

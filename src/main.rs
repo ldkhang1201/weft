@@ -17,6 +17,7 @@ mod svg;
 mod table;
 mod theme;
 mod tui;
+mod update;
 mod values;
 
 use page::{ImgMode, Opts};
@@ -42,6 +43,8 @@ Options:
   --user-agent <S>     Identify to sites as S
   -h, --help           Show this help
   -V, --version        Show the version
+  --check-update       Check for a newer GitHub release
+  --update             Verify and install the latest release
   --uninstall          Remove the weft binary from this machine
 ";
 
@@ -137,6 +140,16 @@ fn parse_args() -> Result<Args, String> {
             }
             "-V" | "--version" => {
                 println!("weft {}", env!("CARGO_PKG_VERSION"));
+                std::process::exit(0);
+            }
+            "--check-update" | "--update" => {
+                if std::env::args().len() != 2 {
+                    return Err(format!("run weft {arg} on its own"));
+                }
+                if let Err(e) = update::run(arg == "--update") {
+                    eprintln!("weft: {e}");
+                    std::process::exit(1);
+                }
                 std::process::exit(0);
             }
             "--uninstall" => uninstall(),
