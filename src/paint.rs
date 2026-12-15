@@ -427,15 +427,19 @@ pub struct Output {
     pub anchors: HashMap<String, i32>,
 }
 
-// A single centered image can use the same scrolling and clipping as HTML.
-pub fn image_page(id: u32, width: i32, cols: i32, rows: i32) -> Output {
-    let mut canvas = Canvas::new(width.max(cols), Color::TRANSPARENT, Color::TRANSPARENT, false);
-    let left = (canvas.w - cols) / 2;
-    let clip = Clip { x0: 0, y0: 0, x1: canvas.w, y1: rows };
-    for y in 0..rows {
-        for x in 0..cols {
-            canvas.put_img(left + x, y, id, y as u32, x as u32, 0, &clip);
+// Each placement has its own row coordinates, even when the viewport spans pages.
+pub fn image_pages(width: i32, pages: impl Iterator<Item = (u32, i32, i32)>) -> Output {
+    let mut canvas = Canvas::new(width, Color::TRANSPARENT, Color::TRANSPARENT, false);
+    let clip = Clip { x0: 0, y0: 0, x1: canvas.w, y1: MAX_ROWS };
+    let mut top = 0;
+    for (id, cols, rows) in pages {
+        let left = (canvas.w - cols) / 2;
+        for y in 0..rows {
+            for x in 0..cols {
+                canvas.put_img(left + x, top + y, id, y as u32, x as u32, 0, &clip);
+            }
         }
+        top += rows;
     }
     Output { canvas, layers: Vec::new(), targets: Vec::new(), anchors: HashMap::new() }
 }

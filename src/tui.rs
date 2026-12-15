@@ -88,8 +88,7 @@ struct App {
     pix: std::cell::RefCell<crate::pix::PixAlloc>,
     images: bool,
     pix_ok: bool,
-    pdf_raster: Option<crate::pdf::Raster>,
-    pdf_id: Option<u32>,
+    strip: reader::Strip,
     outbox: Vec<u8>,
     cell_w: i32,
     cell_h: i32,
@@ -192,7 +191,9 @@ impl App {
     }
 
     fn scroll_by(&mut self, delta: i32) {
-        if !self.pdf_boundary(delta) {
+        if self.pdf_pixels() {
+            self.scroll_pdf(delta);
+        } else {
             self.scroll_to(self.sy + delta);
         }
     }
@@ -263,9 +264,7 @@ impl App {
     }
 
     fn reset_pix(&mut self) {
-        if let Some(id) = self.pdf_id.take() {
-            crate::pix::delete(&mut self.outbox, id, self.tmux);
-        }
+        self.strip.clear(&mut self.outbox, self.tmux);
         let ids = self.pix.borrow_mut().reset();
         for id in ids {
             crate::pix::delete(&mut self.outbox, id, self.tmux);
@@ -331,7 +330,6 @@ impl App {
                         if self.hist.len() >= 30 {
                             self.hist.remove(0);
                         }
-                        self.pdf_raster = None;
                         self.pending_anchor = if let Some(pdf) = &mut pg.pdf {
                             pdf.pixels = self.images;
                             (!pdf.pixels).then(|| format!("page={}", pdf.number))
@@ -367,7 +365,7 @@ impl App {
                     }
                     Err(e) => {
                         self.loading = None;
-                        if self.pdf_pixels() && self.out.is_none() {
+                        if self.pdf_pixels() {
                             self.render_pdf();
                         }
                         self.status = format!("Could not open the page: {}", e);
@@ -403,7 +401,6 @@ impl App {
         self.loading = None;
         self.hist[self.cur].scroll = self.sy;
         self.reset_pix();
-        self.pdf_raster = None;
         self.sx = 0;
         self.cur = n as usize;
         self.load_images();
@@ -784,7 +781,7 @@ impl App {
                     self.status.clear();
                 }
                 match k.code {
-                    code if self.pdf_key(code) => {}
+                    code if !ctrl && self.pdf_key(code) => {}
                     KeyCode::Char('c') if ctrl => self.quit = true,
                     KeyCode::Char('q') => self.quit = true,
                     KeyCode::Char('j') | KeyCode::Down => return self.scroll_lines(1),
@@ -1007,6 +1004,7 @@ impl App {
             Mode::Select(..) => self.bar(&mut out, self.h - 1, " Choose: j/k move, Enter select, Esc cancel", "", status_fg, status_bg),
             _ => {
                 let right = match &self.loading {
+                    Some(Loading::Pdf) if self.out.is_some() => String::new(),
                     Some(Loading::Pdf) => " Rendering PDF ".to_string(),
                     Some(Loading::Images(_)) => " Loading images ".to_string(),
                     Some(Loading::Page(l)) => format!(" Loading {} ", l.chars().take((self.w / 2).max(8) as usize).collect::<String>()),
@@ -1118,8 +1116,7 @@ pub fn run(args: &Args, start: Option<Url>, theme: Theme) -> Result<(), String> 
         pix: std::cell::RefCell::new(crate::pix::PixAlloc::new()),
         images: args.images.unwrap_or(pix_ok),
         pix_ok,
-        pdf_raster: None,
-        pdf_id: None,
+        strip: reader::Strip::default(),
         outbox: Vec::new(),
         cell_w: 10,
         cell_h: 20,
@@ -1222,7 +1219,9 @@ pub fn run(args: &Args, start: Option<Url>, theme: Theme) -> Result<(), String> 
                         app.w = fixed_w.unwrap_or(nw as i32).min(nw as i32);
                         app.h = nh as i32;
                         app.measure_cells();
-                        app.reset_pix();
+                        if !app.pdf_pixels() {
+                            app.reset_pix();
+                        }
                         app.rerender();
                     }
                     _ => {}

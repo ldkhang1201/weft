@@ -68,9 +68,17 @@ weft 'https://arxiv.org/pdf/2507.14397v2#page=3'
 weft --dump ./paper.pdf > paper.txt
 ```
 
-Kitty and Ghostty show the original page layout. Other terminals,
-`--images off`, and `--dump` use extracted text. Scanned pages without
-a text layer require pixel view. Weft doesn't perform OCR.
+Kitty and Ghostty show the original layout in one continuous scroll.
+Use `j`, `k`, or the mouse wheel to move through the document. Weft loads
+nearby pages ahead of time so you can see the end of one page and the
+start of the next together.
+
+Paper and ink follow your terminal's background and text colors. Press
+`c` to see the original colors for photos or charts. The switch applies
+to the current PDF.
+
+Other terminals, `--images off`, and `--dump` use extracted text. Scanned
+pages without a text layer require pixel view. Weft doesn't perform OCR.
 
 | Keys | Action |
 | --- | --- |
@@ -78,10 +86,10 @@ a text layer require pixel view. Weft doesn't perform OCR.
 | `p` | Enter a page number and press Enter |
 | `+` / `-` / `0` | Zoom in / out / fit to width |
 | `h` / `l` | Pan left / right when zoomed in |
+| `c` | Switch between terminal and original colors in pixel view |
 | `i` | Switch between pixel and text views |
 | `/` | Search the document in text view. Use `n` / `N` to move between matches |
 
-Scroll with `j`, `k`, or the mouse wheel to cross page boundaries.
 Press `H` to return to the page that linked to the PDF.
 
 ## Images and colors

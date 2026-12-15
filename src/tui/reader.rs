@@ -3,7 +3,7 @@ use crate::{paint, pdf, pix};
 use crossterm::event::KeyCode;
 
 pub(super) const PIXEL_KEYS: &str =
-    " [ ] pages  p jump  +/- zoom  0 fit  i text  / find  H back  ? help  q quit";
+    " [ ] pages  p jump  +/- zoom  0 fit  c colors  i text  / find  H back  ? help  q quit";
 pub(super) const TEXT_KEYS: &str =
     " [ ] pages  p jump  / find  n/N match  i pixels  H back  ? help  q quit";
 
@@ -17,6 +17,7 @@ pub(super) const HELP: &[&str] = &[
     "g / G           first / last page",
     "+ / - / 0       zoom in / out / fit width",
     "h / l           pan left / right",
+    "c               terminal / original colors",
     "i               switch between text and pixels",
     "/               search in text view",
     "n / N           next / previous match",
@@ -26,6 +27,61 @@ pub(super) const HELP: &[&str] = &[
     "",
     "press any key to close",
 ];
+
+struct Sheet {
+    raster: pdf::Raster,
+    id: u32,
+    cols: i32,
+    rows: i32,
+}
+
+#[derive(Default)]
+pub(super) struct Strip {
+    sheets: std::collections::BTreeMap<usize, Sheet>,
+    pending: i32,
+    failed: std::collections::BTreeSet<usize>,
+}
+
+impl Strip {
+    pub(super) fn clear(&mut self, out: &mut Vec<u8>, tmux: bool) {
+        for sheet in self.sheets.values() {
+            pix::delete(out, sheet.id, tmux);
+        }
+        *self = Self::default();
+    }
+
+    // The scroll position is a page number plus a row within that page.
+    // Prepending a page or dropping an old one never moves the visible text.
+    fn position(&mut self, anchor: usize, offset: i32, count: usize, height: i32) -> (usize, i32) {
+        let mut first = anchor;
+        let mut before = 0;
+        while let Some(sheet) = self.sheets.get(&(first - 1)) {
+            before += sheet.rows;
+            first -= 1;
+        }
+        let mut last = anchor;
+        let mut total = before + self.sheets[&anchor].rows;
+        while let Some(sheet) = self.sheets.get(&(last + 1)) {
+            total += sheet.rows;
+            last += 1;
+        }
+        // Stop at the loaded edge until the next page is ready. Carry the
+        // remaining motion across the seam without showing a blank viewport.
+        let wanted = before + offset + self.pending;
+        let max = (total - height).max(if last == count { 0 } else { before });
+        let mut y = wanted.clamp(0, max);
+        self.pending = if (wanted < 0 && first > 1) || (wanted > max && last < count) {
+            (wanted - y).clamp(-height, height)
+        } else {
+            0
+        };
+        while first < last && y >= self.sheets[&first].rows {
+            y -= self.sheets[&first].rows;
+            first += 1;
+        }
+        (first, y)
+    }
+}
 
 impl App {
     pub(super) fn pdf(&self) -> Option<&pdf::Pdf> {
@@ -50,40 +106,138 @@ impl App {
         Some(format!(" PDF {}/{}  {} ", pdf.number, pdf.pages, view))
     }
 
-    // At most one conversion at a time. If the reader skips several pages,
-    // finish the active job, discard its result and request the latest page.
-    pub(super) fn render_pdf(&mut self) {
-        self.reset_pix();
-        self.matches.clear();
-        let Some(raster) = &self.pdf_raster else {
-            self.out = None;
-            if self.loading.is_none() {
-                let pdf = self.pdf().unwrap();
-                let file = pdf.input();
-                let number = pdf.number;
-                let epoch = self.epoch;
-                let tx = self.tx.clone();
-                self.loading = Some(Loading::Pdf);
-                std::thread::spawn(move || {
-                    let result = file.and_then(|file| pdf::rasterize(file, number));
-                    let _ = tx.send(Msg::Pdf(epoch, number, result));
-                });
-            }
+    fn request_pdf(&mut self, number: usize) {
+        if self.loading.is_some() {
             return;
-        };
+        }
         let pdf = self.pdf().unwrap();
-        let ratio = raster.aspect * self.cell_w as f32 / self.cell_h.max(1) as f32;
+        let file = pdf.input();
+        let mut theme = self.theme;
+        if theme.dark != self.opts.dark {
+            std::mem::swap(&mut theme.fg, &mut theme.bg);
+        }
+        let palette = (!pdf.original_colors).then_some(theme);
+        let epoch = self.epoch;
+        let tx = self.tx.clone();
+        self.loading = Some(Loading::Pdf);
+        std::thread::spawn(move || {
+            let result = file.and_then(|file| pdf::rasterize(file, number, palette));
+            let _ = tx.send(Msg::Pdf(epoch, number, result));
+        });
+    }
+
+    pub(super) fn render_pdf(&mut self) {
+        self.matches.clear();
+        let pdf = self.pdf().unwrap();
+        let (anchor, count, zoom) = (pdf.number, pdf.pages, pdf.zoom);
+        if !self.strip.sheets.contains_key(&anchor) {
+            self.out = None;
+            self.request_pdf(anchor);
+            return;
+        }
+
         let limit = pix::MAX_CELLS;
-        let cols = (self.w * pdf.zoom / 100)
-            .clamp(1, limit)
-            .min(((limit as f32 / ratio) as i32).max(1));
-        let rows = ((cols as f32 * ratio).round() as i32).clamp(1, limit);
-        let id = self.pix.borrow_mut().next_id();
-        self.pdf_id = Some(id);
-        pix::transmit_png(&mut self.outbox, &raster.png, id, cols, rows, self.tmux);
-        self.out = Some(paint::image_page(id, self.w, cols, rows));
-        self.sy = self.sy.clamp(0, self.max_scroll());
-        self.sx = self.sx.clamp(0, (cols - self.w).max(0));
+        let width = (self.w * zoom / 100).clamp(1, limit);
+        for sheet in self.strip.sheets.values_mut() {
+            let ratio = sheet.raster.aspect * self.cell_w as f32 / self.cell_h.max(1) as f32;
+            let cols = width.min(((limit as f32 / ratio) as i32).max(1));
+            let rows = ((cols as f32 * ratio).round() as i32).clamp(1, limit);
+            if (sheet.cols, sheet.rows) != (cols, rows) {
+                if sheet.id != 0 {
+                    pix::delete(&mut self.outbox, sheet.id, self.tmux);
+                }
+                sheet.id = 0;
+                sheet.cols = cols;
+                sheet.rows = rows;
+            }
+        }
+
+        let vh = self.view_h();
+        let (top, y) = self.strip.position(anchor, self.sy, count, vh);
+        self.pdf_mut().number = top;
+        self.sy = y;
+        let mut last = top;
+        let mut bottom = self.strip.sheets[&top].rows - y;
+        while bottom < vh {
+            let Some(sheet) = self.strip.sheets.get(&(last + 1)) else {
+                break;
+            };
+            bottom += sheet.rows;
+            last += 1;
+        }
+
+        // Keep the visible pages and one neighbor on each side, even at
+        // small zoom levels where several pages fit on screen at once.
+        let keep = top.saturating_sub(1)..=(last + 1);
+        self.strip.sheets.retain(|n, sheet| {
+            if keep.contains(n) {
+                return true;
+            }
+            if sheet.id != 0 {
+                pix::delete(&mut self.outbox, sheet.id, self.tmux);
+            }
+            false
+        });
+        // Only upload new or resized placements, after dropping offscreen pages.
+        for sheet in self.strip.sheets.values_mut().filter(|s| s.id == 0) {
+            sheet.id = self.pix.borrow_mut().next_id();
+            pix::transmit_png(
+                &mut self.outbox,
+                &sheet.raster.png,
+                sheet.id,
+                sheet.cols,
+                sheet.rows,
+                self.tmux,
+            );
+        }
+        let sheets = self
+            .strip
+            .sheets
+            .range(top..)
+            .map(|(_, s)| (s.id, s.cols, s.rows));
+        let out = paint::image_pages(width.max(self.w), sheets);
+        self.sx = self.sx.clamp(0, (out.canvas.w - self.w).max(0));
+        self.out = Some(out);
+
+        let next = last + 1;
+        let prev = top - 1;
+        let order = if self.strip.pending < 0 {
+            [prev, next]
+        } else {
+            [next, prev]
+        };
+        for n in order {
+            if n > 0
+                && n <= count
+                && !self.strip.sheets.contains_key(&n)
+                && !self.strip.failed.contains(&n)
+            {
+                self.request_pdf(n);
+                break;
+            }
+        }
+    }
+
+    pub(super) fn scroll_pdf(&mut self, delta: i32) {
+        if self.strip.pending.signum() != delta.signum() {
+            self.strip.pending = 0;
+        }
+        let y = self.sy + delta;
+        // Within a page, ordinary scrolling only shifts the viewport.
+        let n = self.pdf().unwrap().number;
+        if y >= 0
+            && y <= self.max_scroll()
+            && self
+                .strip
+                .sheets
+                .get(&n)
+                .is_some_and(|s| y < s.rows && y + self.view_h() <= s.rows)
+        {
+            self.sy = y;
+            return;
+        }
+        self.strip.pending += delta;
+        self.render_pdf();
     }
 
     pub(super) fn pdf_result(
@@ -99,14 +253,32 @@ impl App {
         if !self.pdf_pixels() {
             return;
         }
-        if self.pdf().unwrap().number == number {
-            match result {
-                Ok(raster) => self.pdf_raster = Some(raster),
-                Err(error) => {
-                    self.status = error;
-                    self.set_pdf_view(false);
-                    return;
-                }
+        let anchor = self.pdf().unwrap().number;
+        if number != anchor && !self.strip.sheets.contains_key(&anchor) {
+            self.render_pdf();
+            return;
+        }
+        match result {
+            Ok(raster) => {
+                self.strip.failed.remove(&number);
+                self.strip.sheets.insert(
+                    number,
+                    Sheet {
+                        raster,
+                        id: 0,
+                        cols: 0,
+                        rows: 0,
+                    },
+                );
+            }
+            Err(error) if number == anchor => {
+                self.status = error;
+                self.set_pdf_view(false);
+                return;
+            }
+            Err(error) => {
+                self.strip.failed.insert(number);
+                self.status = format!("Page {number}: {error}");
             }
         }
         self.render_pdf();
@@ -119,7 +291,6 @@ impl App {
                     .into();
             return;
         }
-        self.pdf_raster = None;
         let pdf = self.pdf_mut();
         pdf.pixels = pixels;
         self.pending_anchor = (!pixels).then(|| format!("page={}", pdf.number));
@@ -158,33 +329,11 @@ impl App {
             self.pdf_mut().number = number;
             return;
         }
-        let changed = pdf.number != number;
+        self.pdf_mut().number = number;
+        self.strip.pending = 0;
         self.sy = if bottom { i32::MAX / 2 } else { 0 };
         self.sx = 0;
-        if changed {
-            self.pdf_mut().number = number;
-            self.pdf_raster = None;
-            self.render_pdf();
-        } else if self.out.is_some() {
-            self.sy = self.sy.min(self.max_scroll());
-        }
-    }
-
-    pub(super) fn pdf_boundary(&mut self, delta: i32) -> bool {
-        let Some(pdf) = self.pdf().filter(|pdf| pdf.pixels) else {
-            return false;
-        };
-        if self.out.is_none() {
-            return true;
-        }
-        if delta > 0 && self.sy == self.max_scroll() && pdf.number < pdf.pages {
-            self.pdf_jump(pdf.number + 1, false);
-        } else if delta < 0 && self.sy == 0 && pdf.number > 1 {
-            self.pdf_jump(pdf.number - 1, true);
-        } else {
-            return false;
-        }
-        true
+        self.render_pdf();
     }
 
     pub(super) fn pdf_key(&mut self, key: KeyCode) -> bool {
@@ -193,6 +342,22 @@ impl App {
             KeyCode::Char('[') => self.pdf_jump(pdf.number.saturating_sub(1).max(1), false),
             KeyCode::Char(']') => self.pdf_jump((pdf.number + 1).min(pdf.pages), false),
             KeyCode::Char('p') => self.mode = Mode::Prompt(Prompt::PdfPage, String::new()),
+            KeyCode::Char('c') if pdf.pixels => {
+                let original = !pdf.original_colors;
+                self.pdf_mut().original_colors = original;
+                if matches!(self.loading, Some(Loading::Pdf)) {
+                    self.epoch += 1;
+                    self.loading = None;
+                }
+                self.reset_pix();
+                self.status = if original {
+                    "Original PDF colors"
+                } else {
+                    "Terminal colors"
+                }
+                .into();
+                self.render_pdf();
+            }
             KeyCode::Char('i') => {
                 let pixels = !pdf.pixels;
                 self.status.clear();
@@ -217,12 +382,14 @@ impl App {
                 };
                 if zoom != old {
                     self.pdf_mut().zoom = zoom;
+                    self.strip.pending = 0;
                     if self.out.is_some() {
                         let centered =
                             |pos: i32, size: i32| (pos + size / 2) * zoom / old - size / 2;
                         self.sx = centered(self.sx, self.w);
                         self.sy = centered(self.sy, self.view_h());
-                        self.render_pdf();
+                        // Coalesce consecutive zoom keys into one terminal upload.
+                        self.relayout_at = Some(std::time::Instant::now());
                     }
                 }
             }
