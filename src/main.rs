@@ -10,6 +10,7 @@ mod math;
 mod net;
 mod page;
 mod paint;
+mod pdf;
 mod pix;
 mod selector;
 mod style;
@@ -28,6 +29,8 @@ use url::Url;
 const HELP: &str = "weft - view websites in the terminal
 
 Usage: weft [OPTIONS] [URL or file]
+
+Open web pages or PDFs (PDFs require Poppler).
 
 Run weft without an address in a terminal to start a web search.
 Press s to search from any page, f to follow a link, and H to go back.

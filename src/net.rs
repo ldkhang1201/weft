@@ -4,6 +4,13 @@ use std::path::PathBuf;
 use std::time::Duration;
 use url::Url;
 
+pub const PAGE_LIMIT: usize = 16 << 20;
+const PDF_LIMIT: usize = 64 << 20;
+
+pub fn is_pdf(ctype: &str, body: &[u8]) -> bool {
+    body.starts_with(b"%PDF-") || ctype.split(';').next().is_some_and(|s| s.trim().eq_ignore_ascii_case("application/pdf"))
+}
+
 pub struct Resp {
     pub url: Url,
     pub ctype: String,
@@ -30,6 +37,7 @@ fn guess_type(path: &str) -> &'static str {
     let ext = path.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
     match ext.as_str() {
         "css" => "text/css",
+        "pdf" => "application/pdf",
         "png" => "image/png",
         "jpg" | "jpeg" => "image/jpeg",
         "gif" => "image/gif",
@@ -123,7 +131,17 @@ impl Fetcher {
         let ctype = resp.header("content-type").unwrap_or("").to_string();
         let status = resp.status();
         let mut body = Vec::new();
-        resp.into_reader().take(limit as u64).read_to_end(&mut body).map_err(|e| e.to_string())?;
+        let mut reader = resp.into_reader();
+        // Sniff extensionless PDF downloads before applying the smaller HTML limit.
+        if limit == PAGE_LIMIT {
+            reader.by_ref().take(5).read_to_end(&mut body).map_err(|e| e.to_string())?;
+        }
+        let pdf = limit == PAGE_LIMIT && is_pdf(&ctype, &body);
+        let cap = if pdf { PDF_LIMIT + 1 } else { limit };
+        reader.take((cap - body.len()) as u64).read_to_end(&mut body).map_err(|e| e.to_string())?;
+        if pdf && body.len() > PDF_LIMIT {
+            return Err("PDF exceeds the 64 MiB download limit".into());
+        }
         Ok(Resp { url, ctype, body, status })
     }
 
@@ -172,7 +190,7 @@ impl Fetcher {
             .set("Accept", "text/html,application/xhtml+xml,*/*;q=0.8")
             .set("Accept-Language", "en-US,en;q=0.9")
             .set("Content-Type", "application/x-www-form-urlencoded");
-        Self::finish(req.send_string(body), 16 << 20)
+        Self::finish(req.send_string(body), PAGE_LIMIT)
     }
 }
 

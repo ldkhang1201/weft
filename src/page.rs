@@ -12,6 +12,7 @@ use std::sync::Arc;
 use url::Url;
 
 pub struct Page {
+    pub pdf: Option<crate::pdf::Pdf>,
     pub url: Url,
     pub base: Url,
     pub doc: Document,
@@ -35,7 +36,7 @@ pub struct Opts {
     pub aspect: f32,
 }
 
-fn escape(s: &str) -> String {
+pub(crate) fn escape(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
 }
 
@@ -277,14 +278,21 @@ pub fn build(f: &Fetcher, url: Url, html: &str, status: u16) -> Page {
             _ => {}
         }
     }
-    Page { url, base, doc, rules, images: HashMap::new(), img_src, title, status, meta_dark, svg_cache: Default::default(), feed, scripted, refresh }
+    Page { pdf: None, url, base, doc, rules, images: HashMap::new(), img_src, title, status, meta_dark, svg_cache: Default::default(), feed, scripted, refresh }
 }
 
 pub fn load(f: &Fetcher, url: &Url, post: Option<&str>) -> Result<Page, String> {
     let resp = match post {
         Some(body) => f.post(url, body)?,
-        None => f.get(url, 16 << 20)?,
+        None => f.get(url, net::PAGE_LIMIT)?,
     };
+    if net::is_pdf(&resp.ctype, &resp.body) {
+        let mut address = resp.url;
+        if address.fragment().is_none() {
+            address.set_fragment(url.fragment());
+        }
+        return crate::pdf::open(f, address, resp.status, &resp.body);
+    }
     let ct = resp.ctype.to_ascii_lowercase();
     let head = String::from_utf8_lossy(&resp.body[..resp.body.len().min(600)]).to_ascii_lowercase();
     let is_feed = ct.contains("rss") || ct.contains("atom") || (ct.contains("xml") && (head.contains("<rss") || head.contains("<feed")));

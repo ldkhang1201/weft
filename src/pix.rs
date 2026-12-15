@@ -61,14 +61,18 @@ impl PixAlloc {
         if let Some(&id) = self.map.get(&key) {
             return id;
         }
+        let id = self.next_id();
+        self.map.insert(key, id);
+        self.pending.push(Pending { id, img: img.clone(), cols, rows });
+        id
+    }
+
+    pub fn next_id(&mut self) -> u32 {
         self.next += 1;
         if self.next & 0xff == 0 {
             self.next += 1;
         }
-        let id = self.next & 0xff_ffff;
-        self.map.insert(key, id);
-        self.pending.push(Pending { id, img: img.clone(), cols, rows });
-        id
+        self.next & 0xff_ffff
     }
 
     pub fn reset(&mut self) -> Vec<u32> {
@@ -109,19 +113,23 @@ pub fn transmit(out: &mut Vec<u8>, p: &Pending, cell_w: i32, cell_h: i32, tmux: 
     let Some(png) = p.img.png((p.cols * cell_w).clamp(16, 1600) as u32, (p.rows * cell_h).clamp(16, 1600) as u32) else {
         return;
     };
+    transmit_png(out, &png, p.id, p.cols, p.rows, tmux);
+}
+
+pub fn transmit_png(out: &mut Vec<u8>, png: &[u8], id: u32, cols: i32, rows: i32, tmux: bool) {
     let b64 = base64::engine::general_purpose::STANDARD.encode(png);
     let chunks: Vec<&[u8]> = b64.as_bytes().chunks(4096).collect();
     for (i, chunk) in chunks.iter().enumerate() {
         let more = if i + 1 < chunks.len() { 1 } else { 0 };
         let mut body = if i == 0 {
-            format!("a=t,f=100,t=d,i={},q=2,m={};", p.id, more).into_bytes()
+            format!("a=t,f=100,t=d,i={},q=2,m={};", id, more).into_bytes()
         } else {
             format!("m={};", more).into_bytes()
         };
         body.extend_from_slice(chunk);
         apc(out, &body, tmux);
     }
-    apc(out, format!("a=p,U=1,i={},c={},r={},q=2", p.id, p.cols, p.rows).as_bytes(), tmux);
+    apc(out, format!("a=p,U=1,i={},c={},r={},q=2", id, cols, rows).as_bytes(), tmux);
 }
 
 pub fn delete(out: &mut Vec<u8>, id: u32, tmux: bool) {

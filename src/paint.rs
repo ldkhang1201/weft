@@ -427,6 +427,19 @@ pub struct Output {
     pub anchors: HashMap<String, i32>,
 }
 
+// A single centered image can use the same scrolling and clipping as HTML.
+pub fn image_page(id: u32, width: i32, cols: i32, rows: i32) -> Output {
+    let mut canvas = Canvas::new(width.max(cols), Color::TRANSPARENT, Color::TRANSPARENT, false);
+    let left = (canvas.w - cols) / 2;
+    let clip = Clip { x0: 0, y0: 0, x1: canvas.w, y1: rows };
+    for y in 0..rows {
+        for x in 0..cols {
+            canvas.put_img(left + x, y, id, y as u32, x as u32, 0, &clip);
+        }
+    }
+    Output { canvas, layers: Vec::new(), targets: Vec::new(), anchors: HashMap::new() }
+}
+
 struct Painter<'a> {
     canvas: Canvas,
     doc: &'a Document,

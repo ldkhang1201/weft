@@ -1,3 +1,5 @@
+mod reader;
+
 use crate::dom::NodeId;
 use crate::forms;
 use crate::image::Img;
@@ -18,16 +20,19 @@ use url::Url;
 
 enum Msg {
     Update(String),
+    Pdf(u64, usize, Result<crate::pdf::Raster, String>),
     Loaded(u64, Box<Result<Page, String>>),
     Images(u64, Vec<(String, Arc<Img>)>),
 }
 
 enum Loading {
+    Pdf,
     Page(String),
     Images(Vec<String>),
 }
 
 enum Prompt {
+    PdfPage,
     Open,
     Search,
     Find,
@@ -83,6 +88,8 @@ struct App {
     pix: std::cell::RefCell<crate::pix::PixAlloc>,
     images: bool,
     pix_ok: bool,
+    pdf_raster: Option<crate::pdf::Raster>,
+    pdf_id: Option<u32>,
     outbox: Vec<u8>,
     cell_w: i32,
     cell_h: i32,
@@ -181,6 +188,13 @@ impl App {
 
     fn scroll_to(&mut self, y: i32) {
         self.sy = y.clamp(0, self.max_scroll());
+        self.pdf_at_line(self.sy);
+    }
+
+    fn scroll_by(&mut self, delta: i32) {
+        if !self.pdf_boundary(delta) {
+            self.scroll_to(self.sy + delta);
+        }
     }
 
     fn scroll_lines(&mut self, step: i32) {
@@ -194,7 +208,7 @@ impl App {
         };
         // Keep the first two inputs precise, then add a line every two repeats.
         let extra = i32::from(repeats / 2).min((self.view_h() / 6).clamp(1, 6));
-        self.scroll_to(self.sy + step + step.signum() * extra);
+        self.scroll_by(step + step.signum() * extra);
         self.scroll_burst = Some(ScrollBurst { step, last: now, repeats });
     }
 
@@ -249,6 +263,9 @@ impl App {
     }
 
     fn reset_pix(&mut self) {
+        if let Some(id) = self.pdf_id.take() {
+            crate::pix::delete(&mut self.outbox, id, self.tmux);
+        }
         let ids = self.pix.borrow_mut().reset();
         for id in ids {
             crate::pix::delete(&mut self.outbox, id, self.tmux);
@@ -256,6 +273,11 @@ impl App {
     }
 
     fn rerender(&mut self) {
+        self.relayout_at = None;
+        if self.pdf_pixels() {
+            self.render_pdf();
+            return;
+        }
         let (w, h) = (self.w.max(10), self.view_h());
         let opts = Opts { pinned: true, aspect: self.cell_w as f32 / self.cell_h.max(1) as f32, ..self.opts };
         self.out = self.page().and_then(|p| page::render(p, w, h, &opts, self.images.then_some(&self.pix)));
@@ -263,7 +285,6 @@ impl App {
         for p in pend {
             crate::pix::transmit(&mut self.outbox, &p, self.cell_w, self.cell_h, self.tmux);
         }
-        self.relayout_at = None;
         self.sy = self.sy.clamp(0, self.max_scroll());
         let max_x = self.out.as_ref().map(|o| o.canvas.w - self.w).unwrap_or(0).max(0);
         self.sx = self.sx.clamp(0, max_x);
@@ -278,7 +299,10 @@ impl App {
     fn goto_anchor(&mut self, name: &str) {
         let y = self.out.as_ref().and_then(|o| o.anchors.get(name).copied());
         match y {
-            Some(y) => self.scroll_to(y),
+            Some(y) => {
+                self.scroll_to(y);
+                self.pdf_at_line(y);
+            }
             None if name.is_empty() || name == "top" => self.scroll_to(0),
             None => self.status = format!("No place named #{} on this page", name),
         }
@@ -286,13 +310,14 @@ impl App {
 
     fn on_msg(&mut self, msg: Msg) {
         match msg {
+            Msg::Pdf(epoch, number, result) => self.pdf_result(epoch, number, result),
             Msg::Update(message) => self.update = Some((message, Instant::now() + Duration::from_secs(8))),
             Msg::Loaded(epoch, res) => {
                 if epoch != self.epoch {
                     return;
                 }
                 match *res {
-                    Ok(pg) => {
+                    Ok(mut pg) => {
                         if let Some(u) = pg.refresh.clone().filter(|_| self.hops < 3) {
                             self.hops += 1;
                             self.navigate(u, None);
@@ -306,7 +331,13 @@ impl App {
                         if self.hist.len() >= 30 {
                             self.hist.remove(0);
                         }
-                        self.pending_anchor = pg.url.fragment().map(|s| s.to_string());
+                        self.pdf_raster = None;
+                        self.pending_anchor = if let Some(pdf) = &mut pg.pdf {
+                            pdf.pixels = self.images;
+                            (!pdf.pixels).then(|| format!("page={}", pdf.number))
+                        } else {
+                            pg.url.fragment().map(|s| s.to_string())
+                        };
                         if pg.status >= 400 {
                             self.status = format!("The site answered with error {}", pg.status);
                         }
@@ -336,6 +367,9 @@ impl App {
                     }
                     Err(e) => {
                         self.loading = None;
+                        if self.pdf_pixels() && self.out.is_none() {
+                            self.render_pdf();
+                        }
                         self.status = format!("Could not open the page: {}", e);
                     }
                 }
@@ -369,11 +403,12 @@ impl App {
         self.loading = None;
         self.hist[self.cur].scroll = self.sy;
         self.reset_pix();
+        self.pdf_raster = None;
+        self.sx = 0;
         self.cur = n as usize;
         self.load_images();
         self.sy = self.hist[self.cur].scroll;
         self.rerender();
-        self.sy = self.hist[self.cur].scroll.clamp(0, self.max_scroll());
     }
 
     fn cell_at(&self, vx: i32, vy: i32) -> Option<Cell> {
@@ -634,6 +669,7 @@ impl App {
             if y < self.sy || y >= self.sy + self.view_h() {
                 self.scroll_to(y - self.view_h() / 3);
             }
+            self.pdf_at_line(y);
             self.status = format!("Match {} of {}", self.match_i + 1, self.matches.len());
         }
     }
@@ -726,7 +762,8 @@ impl App {
                             Err(e) => self.status = e,
                         }
                     }
-                    Prompt::Find => self.find(&text),
+                    Prompt::Find => self.pdf_find(&text),
+                    Prompt::PdfPage => self.pdf_jump(text.trim().parse().unwrap_or(0), false),
                     Prompt::Input(node) => {
                         self.commit_input(node, &text);
                         let is_area = self.page().is_some_and(|p| p.doc.tag(node) == "textarea");
@@ -747,15 +784,16 @@ impl App {
                     self.status.clear();
                 }
                 match k.code {
+                    code if self.pdf_key(code) => {}
                     KeyCode::Char('c') if ctrl => self.quit = true,
                     KeyCode::Char('q') => self.quit = true,
                     KeyCode::Char('j') | KeyCode::Down => return self.scroll_lines(1),
                     KeyCode::Char('k') | KeyCode::Up => return self.scroll_lines(-1),
-                    KeyCode::Char('d') => self.scroll_to(self.sy + page / 2),
-                    KeyCode::Char('u') => self.scroll_to(self.sy - page / 2),
-                    KeyCode::Char(' ') | KeyCode::PageDown => self.scroll_to(self.sy + page - 1),
-                    KeyCode::Char('f') if ctrl => self.scroll_to(self.sy + page - 1),
-                    KeyCode::Char('b') | KeyCode::PageUp => self.scroll_to(self.sy - page + 1),
+                    KeyCode::Char('d') => self.scroll_by(page / 2),
+                    KeyCode::Char('u') => self.scroll_by(-page / 2),
+                    KeyCode::Char(' ') | KeyCode::PageDown => self.scroll_by(page - 1),
+                    KeyCode::Char('f') if ctrl => self.scroll_by(page - 1),
+                    KeyCode::Char('b') | KeyCode::PageUp => self.scroll_by(1 - page),
                     KeyCode::Char('g') | KeyCode::Home => self.scroll_to(0),
                     KeyCode::Char('G') | KeyCode::End => self.scroll_to(i32::MAX / 2),
                     KeyCode::Char('h') | KeyCode::Left => self.sx = (self.sx - 8).max(0),
@@ -861,11 +899,11 @@ impl App {
             }
             title.push_str(&format!("  {}", p.url));
         }
-        let progress = self.out.as_ref().map(|o| {
+        let progress = self.pdf_progress().or_else(|| self.out.as_ref().map(|o| {
             let max = self.max_scroll();
             let pct = if max > 0 { self.sy * 100 / max } else { 100 };
             format!(" {}% of {} ", pct, o.canvas.rows.len())
-        }).unwrap_or_default();
+        })).unwrap_or_default();
         self.bar(&mut out, 0, &title, &progress, bar_fg, bar_bg);
         let vh = self.view_h();
         let hints: Vec<(i32, i32, &str)> = match &self.mode {
@@ -927,7 +965,7 @@ impl App {
             Mode::Prompt(Prompt::Search, _) if self.hist.is_empty() && self.w >= 46 && vh >= WELCOME.len() as i32 + 2 => {
                 self.popup(&mut out, WELCOME, None);
             }
-            Mode::Help => self.popup(&mut out, HELP, None),
+            Mode::Help => self.popup(&mut out, if self.pdf().is_some() { reader::HELP } else { HELP }, None),
             Mode::Select(_, opts, sel) => {
                 let lines: Vec<&str> = opts.iter().map(|(_, t)| t.as_str()).collect();
                 self.popup(&mut out, &lines, Some(*sel));
@@ -943,6 +981,7 @@ impl App {
                     Prompt::Open => " Open: ".to_string(),
                     Prompt::Search if self.w < 32 => " Search: ".to_string(),
                     Prompt::Search => " Search DuckDuckGo: ".to_string(),
+                    Prompt::PdfPage => " Go to PDF page: ".to_string(),
                     Prompt::Find => " Find: ".to_string(),
                     Prompt::Input(n) => {
                         let name = self.page().and_then(|p| {
@@ -968,12 +1007,18 @@ impl App {
             Mode::Select(..) => self.bar(&mut out, self.h - 1, " Choose: j/k move, Enter select, Esc cancel", "", status_fg, status_bg),
             _ => {
                 let right = match &self.loading {
+                    Some(Loading::Pdf) => " Rendering PDF ".to_string(),
                     Some(Loading::Images(_)) => " Loading images ".to_string(),
                     Some(Loading::Page(l)) => format!(" Loading {} ", l.chars().take((self.w / 2).max(8) as usize).collect::<String>()),
                     None => String::new(),
                 };
                 if self.status.is_empty() {
-                    self.bar(&mut out, self.h - 1, KEYS, &right, readable(self.theme.panel(0.72), status_bg, 4.5), status_bg);
+                    let keys = match self.pdf() {
+                        Some(pdf) if pdf.pixels => reader::PIXEL_KEYS,
+                        Some(_) => reader::TEXT_KEYS,
+                        None => KEYS,
+                    };
+                    self.bar(&mut out, self.h - 1, keys, &right, readable(self.theme.panel(0.72), status_bg, 4.5), status_bg);
                 } else {
                     self.bar(&mut out, self.h - 1, &format!(" {}", self.status), &right, readable(Color::rgb(255, 197, 80), status_bg, 4.5), status_bg);
                 }
@@ -1073,6 +1118,8 @@ pub fn run(args: &Args, start: Option<Url>, theme: Theme) -> Result<(), String> 
         pix: std::cell::RefCell::new(crate::pix::PixAlloc::new()),
         images: args.images.unwrap_or(pix_ok),
         pix_ok,
+        pdf_raster: None,
+        pdf_id: None,
         outbox: Vec::new(),
         cell_w: 10,
         cell_h: 20,

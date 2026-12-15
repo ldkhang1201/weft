@@ -1,6 +1,6 @@
 # Weft
 
-Search the web, follow links, and read pages in your terminal. Weft renders
+Search the web, follow links, and read pages and PDFs in your terminal. Weft renders
 HTML and CSS with its own Rust engine, including tables, forms, math, and
 pixel images. It doesn't run JavaScript, so some sites may show only part
 of a page.
@@ -53,6 +53,36 @@ the results.
 | `n` / `N` | Go to the next / previous match |
 | `i` | Toggle images |
 | `?` / `Esc` / `q` | Show help / cancel a prompt / quit |
+
+## Read PDFs
+
+PDF support uses Poppler's `pdftotext` and `pdftoppm`. Install them with
+`brew install poppler` on macOS or `sudo apt install poppler-utils` on
+Debian and Ubuntu.
+
+Follow a PDF link, press `o` to open a file, or start Weft with a path or URL.
+
+```sh
+weft ./paper.pdf
+weft 'https://arxiv.org/pdf/2507.14397v2#page=3'
+weft --dump ./paper.pdf > paper.txt
+```
+
+Kitty and Ghostty show the original page layout. Other terminals,
+`--images off`, and `--dump` use extracted text. Scanned pages without
+a text layer require pixel view. Weft doesn't perform OCR.
+
+| Keys | Action |
+| --- | --- |
+| `[` / `]` | Previous / next page |
+| `p` | Enter a page number and press Enter |
+| `+` / `-` / `0` | Zoom in / out / fit to width |
+| `h` / `l` | Pan left / right when zoomed in |
+| `i` | Switch between pixel and text views |
+| `/` | Search the document in text view. Use `n` / `N` to move between matches |
+
+Scroll with `j`, `k`, or the mouse wheel to cross page boundaries.
+Press `H` to return to the page that linked to the PDF.
 
 ## Images and colors
 
