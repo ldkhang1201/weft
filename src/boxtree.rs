@@ -340,7 +340,10 @@ impl<'a> Builder<'a> {
             let mut b = match self.doc.tag(node) {
                 "svg" => {
                     let wide = st.width.px(None).or_else(|| crate::svg::natural_width(self.doc, node)).is_some_and(|w| w >= 40.0);
-                    match (self.opts.svg)(node, st.color).filter(|_| wide && self.opts.show_images) {
+                    if !self.opts.show_images || !wide {
+                        return;
+                    }
+                    match (self.opts.svg)(node, st.color) {
                         Some(img) => LBox::new(Some(node), st.clone(), Kind::Image(img)),
                         None => return,
                     }
@@ -370,10 +373,8 @@ impl<'a> Builder<'a> {
             }
             tag @ ("img" | "object") => {
                 let img = self.opts.img_src.get(&node).and_then(|u| self.opts.images.get(u));
-                let alt = self.doc.attr(node, "alt").unwrap_or("").trim();
-                let short = img.is_some_and(|i| st.height.px(None).unwrap_or(i.h as f32) < 44.0 && i.w as f32 >= i.h as f32 * 2.5);
                 match img {
-                    Some(img) if self.opts.show_images && !(short && !alt.is_empty()) => {
+                    Some(img) if self.opts.show_images => {
                         let b = LBox::new(Some(node), st.clone(), Kind::Image(img.clone()));
                         self.push_level(b, disp, out);
                     }

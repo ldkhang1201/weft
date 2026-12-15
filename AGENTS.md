@@ -6,7 +6,7 @@ Single-crate Rust project (no workspace): published as `weft-browser` on crates.
 
 - `page.rs` orchestrates the pipeline: `net` (fetch, `ureq`) → `dom` (html5ever) → `css`/`selector`/`style` → `layout` (+ `flex`, `grid`, `table`) → `paint` → `tui` (interactive, crossterm) or `--dump` output.
 - `main.rs` runs everything on a worker thread with a 512 MB stack because parsing/layout recurse deeply on real-world DOMs. Don't remove or shrink this.
-- Output paths: TUI when stdout is a tty, `dump()` otherwise or with `--dump`. In dump mode, `--images pixels` silently downgrades to ascii.
+- Output paths: TUI when stdout is a tty, `dump()` otherwise or with `--dump`. The TUI uses `--images on|off` for pixel images. Dumps skip image downloads and rendering.
 
 ## Commands
 

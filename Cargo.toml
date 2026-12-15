@@ -1,8 +1,8 @@
 [package]
 name = "weft-browser"
-version = "1.3.0"
+version = "1.4.0"
 edition = "2021"
-description = "Terminal web browser: fetches pages and renders HTML/CSS as text, ANSI art and half-block images"
+description = "Terminal web browser that renders HTML/CSS as styled text and pixel images"
 license = "MIT"
 repository = "https://github.com/ldkhang1201/weft"
 readme = "README.md"

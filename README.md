@@ -1,82 +1,99 @@
-# weft
+# Weft
 
-A web browser for the terminal. weft fetches a page, parses the HTML/CSS with
-its own engine, and renders the result as styled text in your terminal —
-links, colors, tables, forms, and images (as terminal pixels, blocks, or
-ASCII).
+Search the web, follow links, and read pages in your terminal. Weft renders
+HTML and CSS with its own Rust engine, including tables, forms, math, and
+pixel images. It doesn't run JavaScript, so some sites may show only part
+of a page.
+
+## Install
+
+The installer downloads the latest
+[release](https://github.com/ldkhang1201/weft/releases) to `~/.local/bin`.
+It supports macOS and Linux on x86_64 and arm64.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/ldkhang1201/weft/main/install.sh | sh
 ```
 
-Prebuilt binaries for macOS and Linux (x86_64, arm64) are on the
-[releases page](https://github.com/ldkhang1201/weft/releases). Set
-`WEFT_INSTALL_DIR` to change the install location (default `~/.local/bin`) or
-`WEFT_VERSION=v0.1.0` to pin a version. To uninstall, run `weft --uninstall`.
+Make sure `~/.local/bin` is on your `PATH`. The installer accepts
+`WEFT_INSTALL_DIR` for a custom directory and `WEFT_VERSION` for a specific
+release tag such as `v1.3.0`.
 
-With a Rust toolchain you can also build from source:
+You can also build from source with Rust.
 
 ```sh
 cargo install --git https://github.com/ldkhang1201/weft
 ```
 
-## Updates
+## Browse
 
 ```sh
-weft --check-update   # compare your version with the latest GitHub release
-weft --update         # install the release if it is newer
+weft                              # Start at the search prompt
+weft -s "rust iterators"          # Open search results directly
+weft https://doc.rust-lang.org    # Open a website
+weft ./index.html                 # Read a local file
 ```
 
-On macOS and Linux (x86_64 and arm64), `--update` downloads the archive for
-your platform and checks its SHA256 against the release's `SHA256SUMS`.
-It stages the new binary in the install directory and replaces the running
-executable in one rename. The next launch uses the new version.
+Type a query and press **Enter** to search DuckDuckGo Lite. Click a result
+or press **f** and type the letters beside it. Press **H** to return to
+the results.
 
-If your version predates `--update`, rerun the installer above. For a Cargo
-installation, rerun the `cargo install` command you used to install Weft.
+| Keys | Action |
+| --- | --- |
+| `s` | Search the web |
+| `o` / `O` | Open an address or file / edit the current address |
+| `f` | Show shortcuts for links, buttons, and form fields |
+| `H` / `L` | Go back / forward |
+| `r` | Reload the page |
+| `j` / `k` or `↓` / `↑` | Scroll down / up. Hold to accelerate |
+| `d` / `u` | Move down / up half a page |
+| `Space` / `b` | Move down / up a page |
+| `g` / `G` | Jump to the top / bottom |
+| `/` | Find text on the current page |
+| `n` / `N` | Go to the next / previous match |
+| `i` | Toggle images |
+| `?` / `Esc` / `q` | Show help / cancel a prompt / quit |
 
-The TUI checks GitHub in the background at startup and briefly shows a
-notice when an update is available. It caches the latest version for 24
-hours. Set `WEFT_NO_UPDATE_CHECK=1` to disable background checks. The two
-commands above always check GitHub directly. Dump mode skips update checks.
+## Images and colors
 
-## Usage
+Weft shows pixel images by default in Kitty and Ghostty. Start with
+`--images off` to skip image downloads. Press `i` to load them on the
+current page. In another terminal that supports the Kitty graphics
+protocol, use `--images on` to enable images.
+
+Weft follows your terminal's colors. Use `--light` or `--dark` to override
+the color scheme requested from websites.
+
+## Print or pipe a page
+
+`--dump` prints the rendered page and exits. Weft does this automatically
+when you pipe or redirect output. Both paths skip image downloads and keep
+available alt text and captions.
 
 ```sh
-weft                                 # start at the web search prompt
-weft -s "rust programming language"   # go straight to search results
-weft example.com                     # interactive TUI
-weft --dump --width 100 example.com  # print the rendered page and exit
-weft --dump page.html                # render a local file, no network
+weft --dump --width 100 example.com
+weft --dump --search "rust iterators"
+weft ./index.html > page.txt
 ```
 
-Run `weft` in a terminal, type a query, and press Enter to search DuckDuckGo
-Lite. On any page, press `s` to start another search. Press Esc to cancel.
+Use `--color always` to keep ANSI colors in a pipe or `--color never` to
+disable them. Run `weft --help` for more options.
 
-Tap `j`, `k`, or the up/down arrows to scroll one line. Hold a key or
-scroll the wheel quickly to speed up. Pause or reverse direction to
-return to the normal speed.
+## Update or uninstall
 
-To open a result, click its title or press `f` and
-type the letters shown beside it. Press `H` to return to the results or
-`L` to go forward. Use `/` to find text on the current page.
+```sh
+weft --version     # Show the installed version and check for a newer release
+weft --update      # Verify and install a newer release
+weft --uninstall   # Remove the binary
+```
 
-You can also use `-s` or `--search` with `--dump` to print the results.
-Quote multi-word queries so the shell passes them as one argument.
+`weft --version` (or `-V`) prints the installed version even when GitHub is
+unreachable. Only `--update` installs a release. It verifies the archive's
+SHA-256 checksum before replacing the binary. Restart Weft to use the update.
 
-Options: `--images pixels|ascii|blocks|off`, `--color always|auto|never`,
-`--light`, `--dark`, `--ascii` (plain ASCII output), `--width N`, `--user-agent S`.
+Interactive sessions also check for updates in the background and cache
+the result for 24 hours. Set `WEFT_NO_UPDATE_CHECK=1` to disable background
+checks. Explicit version and update commands still contact GitHub.
 
-Weft uses your terminal's default background and text colors. At startup it
-checks the terminal palette to choose a light or dark site theme and adjust
-link, border, and panel contrast. If the terminal can't report its colors,
-Weft checks `COLORFGBG` and otherwise assumes a dark background. Use `--light`
-or `--dark` to override the site's `prefers-color-scheme` setting.
-
-In the TUI, press `o` to open an address or file, `i` to cycle image
-modes, `?` for the key list, and `q` to quit.
-
-## Status
-
-Early and experimental: it implements a useful subset of HTML5 and CSS
-(flexbox, grid, tables, floats), not the full web platform. No JavaScript.
+If you installed with Cargo, rerun the Cargo install command to update or
+run `cargo uninstall weft-browser` to remove Weft.

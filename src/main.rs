@@ -20,7 +20,7 @@ mod tui;
 mod update;
 mod values;
 
-use page::{ImgMode, Opts};
+use page::Opts;
 use theme::Theme;
 use std::io::{IsTerminal, Write};
 use url::Url;
@@ -36,14 +36,13 @@ Options:
   -s, --search <QUERY> Search DuckDuckGo Lite (quote multi-word queries)
   --dump               Print the rendered page and exit
   --width <N>          Page width in characters (default: terminal width)
-  --images <MODE>      pixels (default where the terminal supports it), ascii, blocks, or off
+  --images <on|off>    Show pixel images in the TUI (default: on in Kitty and Ghostty)
   --color <WHEN>       auto (default), always, or never (for --dump)
   --light, --dark      Override the site color scheme (default: follow terminal)
   --ascii              Use only plain ASCII characters for lines and bullets
   --user-agent <S>     Identify to sites as S
   -h, --help           Show this help
-  -V, --version        Show the version
-  --check-update       Check for a newer GitHub release
+  -V, --version        Show the installed version and check for a newer release
   --update             Verify and install the latest release
   --uninstall          Remove the weft binary from this machine
 ";
@@ -82,7 +81,7 @@ pub struct Args {
     pub ascii: bool,
     pub format: String,
     pub ua: String,
-    pub images_set: bool,
+    pub images: Option<bool>,
     pub keys: String,
 }
 
@@ -91,13 +90,13 @@ fn parse_args() -> Result<Args, String> {
         start: None,
         dump: false,
         width: None,
-        opts: Opts { images: ImgMode::Ascii, dark: true, terminal_colors: true, pinned: true, aspect: 0.5 },
+        opts: Opts { dark: true, terminal_colors: true, pinned: true, aspect: 0.5 },
         scheme: None,
         color: "auto".into(),
         ascii: false,
         format: String::new(),
         ua: "Mozilla/5.0 (compatible; TextBrowser/0.1)".into(),
-        images_set: false,
+        images: None,
         keys: String::new(),
     };
     let mut set_start = |url| {
@@ -118,14 +117,11 @@ fn parse_args() -> Result<Args, String> {
             "--dump" => a.dump = true,
             "--width" => a.width = Some(val("--width")?.parse().map_err(|_| "--width needs a number")?),
             "--images" => {
-                a.images_set = true;
-                a.opts.images = match val("--images")?.as_str() {
-                    "pixels" => ImgMode::Pixels,
-                    "ascii" => ImgMode::Ascii,
-                    "blocks" => ImgMode::Blocks,
-                    "off" => ImgMode::Off,
-                    other => return Err(format!("unknown image mode: {}", other)),
-                }
+                a.images = Some(match val("--images")?.as_str() {
+                    "on" => true,
+                    "off" => false,
+                    other => return Err(format!("invalid image mode '{other}', expected on or off")),
+                });
             }
             "--color" => a.color = val("--color")?,
             "--light" => a.scheme = Some(false),
@@ -139,14 +135,14 @@ fn parse_args() -> Result<Args, String> {
                 std::process::exit(0);
             }
             "-V" | "--version" => {
-                println!("weft {}", env!("CARGO_PKG_VERSION"));
+                update::print_version();
                 std::process::exit(0);
             }
-            "--check-update" | "--update" => {
+            "--update" => {
                 if std::env::args().len() != 2 {
                     return Err(format!("run weft {arg} on its own"));
                 }
-                if let Err(e) = update::run(arg == "--update") {
+                if let Err(e) = update::run() {
                     eprintln!("weft: {e}");
                     std::process::exit(1);
                 }
@@ -192,12 +188,6 @@ fn dump(args: &Args, url: Url, theme: Theme) -> Result<(), String> {
             None => break,
         }
     }
-    if args.opts.images != ImgMode::Off {
-        let urls = page::image_urls(&pg);
-        for (u, img) in page::fetch_images(&f, &urls) {
-            pg.images.insert(u, img);
-        }
-    }
     let tty = std::io::stdout().is_terminal();
     let width = args.width.unwrap_or_else(|| {
         if tty {
@@ -206,8 +196,7 @@ fn dump(args: &Args, url: Url, theme: Theme) -> Result<(), String> {
             100
         }
     });
-    let images = if args.opts.images == ImgMode::Pixels { ImgMode::Ascii } else { args.opts.images };
-    let opts = Opts { pinned: false, images, ..args.opts };
+    let opts = Opts { pinned: false, ..args.opts };
     let out = page::render(&pg, width.max(10), 40, &opts, None).ok_or("page has no content")?;
     let text = match args.format.as_str() {
         "html" => out.canvas.to_html(),

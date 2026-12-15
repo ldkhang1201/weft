@@ -3,7 +3,7 @@ use crate::forms;
 use crate::image::Img;
 use crate::layout::{cwid, swidth};
 use crate::net::Fetcher;
-use crate::page::{self, ImgMode, Opts, Page};
+use crate::page::{self, Opts, Page};
 use crate::paint::{self, Canvas, Cell, Output, BOLD, CONT, FILLED};
 use crate::theme::{readable, Theme};
 use crate::values::Color;
@@ -18,9 +18,13 @@ use url::Url;
 
 enum Msg {
     Update(String),
-    Loaded(u64, Box<Result<(Page, Vec<String>), String>>),
-    Image(u64, String, Arc<Img>),
-    Done(u64),
+    Loaded(u64, Box<Result<Page, String>>),
+    Images(u64, Vec<(String, Arc<Img>)>),
+}
+
+enum Loading {
+    Page(String),
+    Images(Vec<String>),
 }
 
 enum Prompt {
@@ -66,7 +70,7 @@ struct App {
     mode: Mode,
     status: String,
     update: Option<(String, Instant)>,
-    loading: Option<String>,
+    loading: Option<Loading>,
     epoch: u64,
     tx: Sender<Msg>,
     rx: Receiver<Msg>,
@@ -77,6 +81,7 @@ struct App {
     pending_anchor: Option<String>,
     quit: bool,
     pix: std::cell::RefCell<crate::pix::PixAlloc>,
+    images: bool,
     pix_ok: bool,
     outbox: Vec<u8>,
     cell_w: i32,
@@ -117,7 +122,7 @@ const HELP: &[&str] = &[
     "H / L              back / forward",
     "r                  reload",
     "/  then n / N      find in page, next / previous match",
-    "i                  images: real pixels, ascii, blocks, off",
+    "i                  toggle pixel images on or off",
     "x                  show or hide pinned bars and overlays",
     "q                  quit",
     "",
@@ -198,32 +203,39 @@ impl App {
         let epoch = self.epoch;
         let tx = self.tx.clone();
         let f = self.fetcher.clone();
-        let want_images = self.opts.images != ImgMode::Off;
-        self.loading = Some(url.to_string());
+        self.loading = Some(Loading::Page(url.to_string()));
         self.status.clear();
         let _ = std::thread::Builder::new().stack_size(256 << 20).spawn(move || {
-            let res = page::load(&f, &url, post.as_deref()).map(|p| {
-                let urls = if want_images { page::image_urls(&p) } else { Vec::new() };
-                (p, urls)
-            });
-            let urls = res.as_ref().map(|(_, u)| u.clone()).unwrap_or_default();
-            if tx.send(Msg::Loaded(epoch, Box::new(res))).is_err() {
-                return;
-            }
-            for chunk in urls.chunks(6) {
-                let got: Vec<(String, Option<Arc<Img>>)> = std::thread::scope(|s| {
-                    let hs: Vec<_> = chunk.iter().map(|u| (u.clone(), s.spawn(|| page::fetch_image(&f, u)))).collect();
-                    hs.into_iter().map(|(u, h)| (u, h.join().ok().flatten())).collect()
-                });
-                for (u, img) in got {
-                    if let Some(img) = img {
-                        if tx.send(Msg::Image(epoch, u, img)).is_err() {
-                            return;
-                        }
-                    }
-                }
-            }
-            let _ = tx.send(Msg::Done(epoch));
+            let res = page::load(&f, &url, post.as_deref());
+            let _ = tx.send(Msg::Loaded(epoch, Box::new(res)));
+        });
+    }
+
+    fn load_images(&mut self) {
+        if !self.images || self.loading.is_some() {
+            return;
+        }
+        if let Some(page) = self.page() {
+            let mut urls = page::image_urls(page);
+            urls.retain(|u| !page.images.contains_key(u));
+            self.fetch_batch(urls);
+        }
+    }
+
+    // Schedule one batch at a time so toggling off also stops queued requests.
+    fn fetch_batch(&mut self, mut urls: Vec<String>) {
+        if urls.is_empty() {
+            self.loading = None;
+            return;
+        }
+        let remaining = urls.split_off(urls.len().min(6));
+        self.loading = Some(Loading::Images(remaining));
+        let epoch = self.epoch;
+        let tx = self.tx.clone();
+        let f = self.fetcher.clone();
+        std::thread::spawn(move || {
+            let images = page::fetch_images(&f, urls);
+            let _ = tx.send(Msg::Images(epoch, images));
         });
     }
 
@@ -246,7 +258,7 @@ impl App {
     fn rerender(&mut self) {
         let (w, h) = (self.w.max(10), self.view_h());
         let opts = Opts { pinned: true, aspect: self.cell_w as f32 / self.cell_h.max(1) as f32, ..self.opts };
-        self.out = self.page().and_then(|p| page::render(p, w, h, &opts, Some(&self.pix)));
+        self.out = self.page().and_then(|p| page::render(p, w, h, &opts, self.images.then_some(&self.pix)));
         let pend = std::mem::take(&mut self.pix.borrow_mut().pending);
         for p in pend {
             crate::pix::transmit(&mut self.outbox, &p, self.cell_w, self.cell_h, self.tmux);
@@ -280,7 +292,7 @@ impl App {
                     return;
                 }
                 match *res {
-                    Ok((pg, urls)) => {
+                    Ok(pg) => {
                         if let Some(u) = pg.refresh.clone().filter(|_| self.hops < 3) {
                             self.hops += 1;
                             self.navigate(u, None);
@@ -305,11 +317,8 @@ impl App {
                         self.sx = 0;
                         self.scroll_burst = None;
                         self.mode = Mode::Normal;
-                        if urls.is_empty() {
-                            self.loading = None;
-                        } else {
-                            self.loading = Some(format!("{} images", urls.len()));
-                        }
+                        self.loading = None;
+                        self.load_images();
                         self.rerender();
                         let words = self
                             .out
@@ -331,24 +340,21 @@ impl App {
                     }
                 }
             }
-            Msg::Image(epoch, u, img) => {
+            Msg::Images(epoch, images) => {
                 if epoch != self.epoch {
                     return;
                 }
-                if let Some(e) = self.hist.get_mut(self.cur) {
-                    e.page.images.insert(u, img);
-                    if self.relayout_at.is_none() {
-                        self.relayout_at = Some(Instant::now() + Duration::from_millis(250));
-                    }
+                let Some(Loading::Images(remaining)) = self.loading.take() else {
+                    return;
+                };
+                if !images.is_empty() {
+                    self.hist[self.cur].page.images.extend(images);
+                    self.relayout_at.get_or_insert_with(|| Instant::now() + Duration::from_millis(250));
                 }
-            }
-            Msg::Done(epoch) => {
-                if epoch == self.epoch {
-                    self.loading = None;
-                    if self.relayout_at.is_some() {
-                        self.rerender();
-                    }
+                if remaining.is_empty() && self.relayout_at.is_some() {
+                    self.rerender();
                 }
+                self.fetch_batch(remaining);
             }
         }
     }
@@ -364,6 +370,7 @@ impl App {
         self.hist[self.cur].scroll = self.sy;
         self.reset_pix();
         self.cur = n as usize;
+        self.load_images();
         self.sy = self.hist[self.cur].scroll;
         self.rerender();
         self.sy = self.hist[self.cur].scroll.clamp(0, self.max_scroll());
@@ -788,21 +795,19 @@ impl App {
                         }
                     }
                     KeyCode::Char('x') => self.show_pinned = !self.show_pinned,
+                    KeyCode::Char('i') if !self.pix_ok => {
+                        self.status = "Images off. No pixel support detected. Use --images on to override.".into();
+                    }
                     KeyCode::Char('i') => {
-                        self.opts.images = match self.opts.images {
-                            ImgMode::Pixels => ImgMode::Ascii,
-                            ImgMode::Ascii => ImgMode::Blocks,
-                            ImgMode::Blocks => ImgMode::Off,
-                            ImgMode::Off if self.pix_ok => ImgMode::Pixels,
-                            ImgMode::Off => ImgMode::Ascii,
-                        };
+                        self.images = !self.images;
+                        if self.images {
+                            self.load_images();
+                        } else if matches!(self.loading, Some(Loading::Images(_))) {
+                            self.epoch += 1;
+                            self.loading = None;
+                        }
                         self.reset_pix();
-                        self.status = match self.opts.images {
-                            ImgMode::Pixels => "Images: real pixels".into(),
-                            ImgMode::Ascii => "Images: ascii".into(),
-                            ImgMode::Blocks => "Images: blocks".into(),
-                            ImgMode::Off => "Images: off".into(),
-                        };
+                        self.status = if self.images { "Images: on" } else { "Images: off" }.into();
                         self.rerender();
                     }
                     KeyCode::Char('?') => self.mode = Mode::Help,
@@ -963,7 +968,8 @@ impl App {
             Mode::Select(..) => self.bar(&mut out, self.h - 1, " Choose: j/k move, Enter select, Esc cancel", "", status_fg, status_bg),
             _ => {
                 let right = match &self.loading {
-                    Some(l) => format!(" Loading {} ", l.chars().take((self.w / 2).max(8) as usize).collect::<String>()),
+                    Some(Loading::Images(_)) => " Loading images ".to_string(),
+                    Some(Loading::Page(l)) => format!(" Loading {} ", l.chars().take((self.w / 2).max(8) as usize).collect::<String>()),
                     None => String::new(),
                 };
                 if self.status.is_empty() {
@@ -1036,6 +1042,7 @@ pub fn run(args: &Args, start: Option<Url>, theme: Theme) -> Result<(), String> 
     let (w, h) = terminal::size().map_err(|e| e.to_string())?;
     let tc = std::env::var("COLORTERM").map(|v| v.contains("truecolor") || v.contains("24bit")).unwrap_or(false)
         || std::env::var("TERM_PROGRAM").map(|v| matches!(v.as_str(), "ghostty" | "iTerm.app" | "WezTerm" | "kitty")).unwrap_or(false);
+    let pix_ok = crate::pix::supported() || args.images == Some(true);
     let mut app = App {
         fetcher: Fetcher::new(&args.ua),
         opts: args.opts,
@@ -1064,7 +1071,8 @@ pub fn run(args: &Args, start: Option<Url>, theme: Theme) -> Result<(), String> 
         pending_anchor: None,
         quit: false,
         pix: std::cell::RefCell::new(crate::pix::PixAlloc::new()),
-        pix_ok: crate::pix::supported(),
+        images: args.images.unwrap_or(pix_ok),
+        pix_ok,
         outbox: Vec::new(),
         cell_w: 10,
         cell_h: 20,
@@ -1073,12 +1081,6 @@ pub fn run(args: &Args, start: Option<Url>, theme: Theme) -> Result<(), String> 
         replay_at: None,
         hops: 0,
     };
-    if !args.images_set && app.pix_ok {
-        app.opts.images = ImgMode::Pixels;
-    }
-    if app.opts.images == ImgMode::Pixels {
-        app.pix_ok = true;
-    }
     app.measure_cells();
     terminal::enable_raw_mode().map_err(|e| e.to_string())?;
     let mut so = std::io::stdout();

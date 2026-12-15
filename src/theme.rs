@@ -1,6 +1,6 @@
 //! Adapt the composited page to the terminal at output time. A transparent
 //! channel here means the terminal's own SGR default, including transparency.
-use crate::paint::{Cell, IMAGE};
+use crate::paint::Cell;
 use crate::values::Color;
 use std::time::Duration;
 use terminal_colorsaurus::{color_palette, QueryOptions, ThemeMode};
@@ -55,11 +55,6 @@ impl Theme {
     pub fn colors(self, cell: &Cell, page: Color) -> (Color, Color) {
         let default = Color::TRANSPARENT;
         let base = cell.bg == page;
-        // Block image backgrounds hold actual pixels. Kitty encodes the image
-        // ID in the foreground, which must survive even on a blank page.
-        if cell.attr & IMAGE != 0 {
-            return (cell.fg, cell.bg);
-        }
         let bg = if base {
             default
         } else if chroma(cell.bg) < 40 {
@@ -70,6 +65,7 @@ impl Theme {
         } else {
             cell.bg
         };
+        // The Kitty graphics protocol stores the image ID in the foreground color.
         if cell.img != 0 {
             return (cell.fg, bg);
         }

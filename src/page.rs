@@ -27,17 +27,8 @@ pub struct Page {
     pub refresh: Option<Url>,
 }
 
-#[derive(Clone, Copy, PartialEq)]
-pub enum ImgMode {
-    Pixels,
-    Ascii,
-    Blocks,
-    Off,
-}
-
 #[derive(Clone, Copy)]
 pub struct Opts {
-    pub images: ImgMode,
     pub dark: bool,
     pub terminal_colors: bool,
     pub pinned: bool,
@@ -331,7 +322,7 @@ pub fn image_urls(page: &Page) -> Vec<String> {
     out
 }
 
-pub fn fetch_image(f: &Fetcher, u: &str) -> Option<Arc<Img>> {
+fn fetch_image(f: &Fetcher, u: &str) -> Option<Arc<Img>> {
     let url = Url::parse(u).ok()?;
     let r = f.get(&url, 8 << 20).ok()?;
     if r.status >= 400 {
@@ -348,20 +339,13 @@ pub fn fetch_image(f: &Fetcher, u: &str) -> Option<Arc<Img>> {
         .map(Arc::new)
 }
 
-pub fn fetch_images(f: &Fetcher, urls: &[String]) -> Vec<(String, Arc<Img>)> {
-    let mut out = Vec::new();
-    for chunk in urls.chunks(8) {
-        let got: Vec<Option<Arc<Img>>> = std::thread::scope(|s| {
-            let hs: Vec<_> = chunk.iter().map(|u| s.spawn(move || fetch_image(f, u))).collect();
-            hs.into_iter().map(|h| h.join().ok().flatten()).collect()
-        });
-        for (u, img) in chunk.iter().zip(got) {
-            if let Some(img) = img {
-                out.push((u.clone(), img));
-            }
-        }
-    }
-    out
+pub fn fetch_images(f: &Fetcher, urls: Vec<String>) -> Vec<(String, Arc<Img>)> {
+    std::thread::scope(|s| {
+        let jobs: Vec<_> = urls.into_iter().map(|u| {
+            s.spawn(move || fetch_image(f, &u).map(|img| (u, img)))
+        }).collect();
+        jobs.into_iter().filter_map(|job| job.join().ok().flatten()).collect()
+    })
 }
 
 fn report_wide(b: &crate::boxtree::LBox, ox: i32, vw: i32, doc: &Document, left: &mut i32) {
@@ -450,11 +434,11 @@ pub fn render(
         page.svg_cache.borrow_mut().insert(key, v.clone());
         v
     };
-    let bopts = BuildOpts { images: &page.images, img_src: &page.img_src, show_images: opts.images != ImgMode::Off, svg: &svg };
+    let bopts = BuildOpts { images: &page.images, img_src: &page.img_src, show_images: pix.is_some(), svg: &svg };
     let (mut root, mut oof) = boxtree::build(&page.doc, &styles, &bopts)?;
     let mut cx = Cx::new(vw, vh);
     cx.fixed_page = !opts.pinned;
-    if opts.images == ImgMode::Pixels && pix.is_some() {
+    if pix.is_some() {
         cx.aspect = opts.aspect.clamp(0.2, 1.0);
     }
     layout::layout_root(&mut root, &mut cx);
@@ -490,9 +474,8 @@ pub fn render(
         skip,
         vw,
         vh,
-        opts.images == ImgMode::Blocks,
         opts.pinned,
         body.and_then(|b| styles.styles[b].as_ref().map(|s| s.font_size)).unwrap_or(16.0).max(8.0),
-        if opts.images == ImgMode::Pixels { pix } else { None },
+        pix,
     ))
 }

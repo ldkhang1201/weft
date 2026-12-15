@@ -174,15 +174,19 @@ fn install(exe: &Path, asset: &str, sums: &str, bytes: &[u8]) -> Result<()> {
     Err("release archive does not contain the weft executable".into())
 }
 
-pub fn run(apply: bool) -> Result<()> {
+pub fn print_version() {
+    println!("weft {CURRENT}");
+    match check(false) {
+        Ok(version) if newer(&version) => println!("Weft {version} is available. Run {}", hint()),
+        Ok(version) => println!("Up to date (latest release: {version})."),
+        Err(e) => eprintln!("weft: could not check for updates: {e}"),
+    }
+}
+
+pub fn run() -> Result<()> {
     let version = check(false).map_err(|e| format!("could not check for updates: {e}"))?;
     if !newer(&version) {
         println!("Weft {CURRENT} is up to date (latest release: {version}).");
-    } else if !apply {
-        println!(
-            "Weft {version} is available (installed: {CURRENT}). Run {}",
-            hint()
-        );
     } else {
         let exe = env::current_exe()?.canonicalize()?;
         if cargo_install(&exe) {

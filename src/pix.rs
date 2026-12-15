@@ -5,7 +5,9 @@ use std::sync::Arc;
 
 pub const PLACEHOLDER: char = '\u{10EEEE}';
 
-pub const DIACRITICS: [u32; 297] = [
+// Each row and column needs its own combining character.
+pub const MAX_CELLS: i32 = DIACRITICS.len() as i32;
+const DIACRITICS: [u32; 297] = [
     0x0305, 0x030D, 0x030E, 0x0310, 0x0312, 0x033D, 0x033E, 0x033F, 0x0346, 0x034A, 0x034B,
     0x034C, 0x0350, 0x0351, 0x0352, 0x0357, 0x035B, 0x0363, 0x0364, 0x0365, 0x0366, 0x0367,
     0x0368, 0x0369, 0x036A, 0x036B, 0x036C, 0x036D, 0x036E, 0x036F, 0x0483, 0x0484, 0x0485,
@@ -128,6 +130,6 @@ pub fn delete(out: &mut Vec<u8>, id: u32, tmux: bool) {
 
 pub fn cell(out: &mut String, row: usize, col: usize) {
     out.push(PLACEHOLDER);
-    out.push(char::from_u32(DIACRITICS[row.min(296)]).unwrap_or(' '));
-    out.push(char::from_u32(DIACRITICS[col.min(296)]).unwrap_or(' '));
+    out.push(char::from_u32(DIACRITICS[row.min(DIACRITICS.len() - 1)]).unwrap_or(' '));
+    out.push(char::from_u32(DIACRITICS[col.min(DIACRITICS.len() - 1)]).unwrap_or(' '));
 }

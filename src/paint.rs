@@ -11,7 +11,6 @@ pub const UNDER: u8 = 4;
 pub const STRIKE: u8 = 8;
 pub const CONT: u8 = 16;
 pub const FILLED: u8 = 32;
-pub const IMAGE: u8 = 64;
 
 const LU: u8 = 1;
 const LD: u8 = 2;
@@ -209,26 +208,6 @@ impl Canvas {
                 }
             }
             cx += w;
-        }
-    }
-
-    fn put(&mut self, x: i32, y: i32, ch: char, fg: Color, bg: Option<Color>, target: u32, clip: &Clip) {
-        if x < clip.x0 || x >= clip.x1 || y < clip.y0 || y >= clip.y1 {
-            return;
-        }
-        if let Some(cell) = self.cell(x, y) {
-            if let Some(b) = bg {
-                cell.bg = b;
-                cell.attr |= FILLED;
-            }
-            cell.ch = ch;
-            cell.fg = fg;
-            cell.attr = (cell.attr & FILLED) | IMAGE;
-            cell.line = 0;
-            cell.img = 0;
-            if target != 0 {
-                cell.target = target;
-            }
         }
     }
 
@@ -457,7 +436,6 @@ struct Painter<'a> {
     anchors: HashMap<String, i32>,
     seen: HashSet<NodeId>,
     skip_bg: Vec<NodeId>,
-    blocks: bool,
     deferred: Vec<(&'a LBox, i32, i32, Clip, f32)>,
     big: f32,
     pix: Option<&'a std::cell::RefCell<crate::pix::PixAlloc>>,
@@ -672,25 +650,16 @@ impl<'a> Painter<'a> {
                     &clip,
                 );
             }
-            match &b.kind {
-                Kind::Image(img) if self.pix.is_some() && b.w <= 297 && b.h <= 297 => {
-                    let id = self.pix.map(|p| p.borrow_mut().id(img, b.w, b.h)).unwrap_or(0);
+            match (&b.kind, self.pix) {
+                (Kind::Image(img), Some(pix)) => {
+                    let id = pix.borrow_mut().id(img, b.w, b.h);
                     for r in 0..b.h {
                         for c in 0..b.w {
                             self.canvas.put_img(bx + c, by + r, id, r as u32, c as u32, tid, &clip);
                         }
                     }
                 }
-                Kind::Image(img) => {
-                    let under = self.canvas.bg_at(bx, by);
-                    let cells = img.render(b.w, b.h, self.blocks, under);
-                    for (i, (ch, fg, bgc)) in cells.iter().enumerate() {
-                        let x = bx + i as i32 % b.w;
-                        let y = by + i as i32 / b.w;
-                        self.canvas.put(x, y, *ch, *fg, *bgc, tid, &clip);
-                    }
-                }
-                Kind::Control(c) => self.control(c, b, bx, by, tid, &clip, op),
+                (Kind::Control(c), _) => self.control(c, b, bx, by, tid, &clip, op),
                 _ => {}
             }
         }
@@ -784,7 +753,6 @@ pub fn paint<'a>(
     skip_bg: Vec<NodeId>,
     vw: i32,
     vh: i32,
-    blocks: bool,
     pinned: bool,
     base_font: f32,
     pix: Option<&'a std::cell::RefCell<crate::pix::PixAlloc>>,
@@ -801,7 +769,6 @@ pub fn paint<'a>(
         anchors: HashMap::new(),
         seen: HashSet::new(),
         skip_bg,
-        blocks,
         deferred: Vec::new(),
         big: base_font * 1.4,
         pix,

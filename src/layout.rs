@@ -261,10 +261,15 @@ fn replaced_size(b: &LBox, avail: i32, cb_h: Option<i32>, cx: &Cx) -> (i32, i32)
             if let Some(mw) = st.max_width.px(base) {
                 cap = cap.min(mw / CW);
             }
-            cap = cap.min(cx.vw as f32);
+            let limit = crate::pix::MAX_CELLS as f32;
+            cap = cap.min(cx.vw as f32).min(limit);
             if cols > cap {
                 rows *= cap / cols;
                 cols = cap;
+            }
+            if rows > limit && cols > 0.0 {
+                cols = (cols * limit / rows).max(1.0);
+                rows = limit;
             }
             let c = cols.round() as i32;
             let r = rows.round() as i32;
@@ -366,7 +371,8 @@ pub fn layout_box(b: &mut LBox, cb_w: i32, cb_h: Option<i32>, forced_w: Option<i
     };
     b.x = b.m[3] + center;
     let cw = (w - hp).max(0);
-    let sh = spec_h(b, cb_h);
+    // replaced_size already scaled the image's CSS height with its width.
+    let sh = if matches!(b.kind, Kind::Image(_)) { None } else { spec_h(b, cb_h) };
     let inner_h = sh.map(|h| (h - vp).max(0));
     let bfc = is_bfc(b);
     let cpos = if bfc {
@@ -418,6 +424,9 @@ pub fn layout_box(b: &mut LBox, cb_w: i32, cb_h: Option<i32>, forced_w: Option<i
     }
     b.w = w;
     b.h = h.max(0);
+    if matches!(b.kind, Kind::Image(_)) {
+        b.h = b.h.min(crate::pix::MAX_CELLS);
+    }
 }
 
 fn has_placeholder(b: &LBox) -> bool {
@@ -1203,7 +1212,7 @@ pub fn layout_oof(root: &LBox, oof: &mut [Option<LBox>], cx: &mut Cx) -> Vec<Pla
             layout_box(&mut b, cb.w, Some(cb.h), Some(w), Pos::default(), cx);
         }
         if let (Some(t), Some(bo)) = (t, bo) {
-            if st.height.is_auto() {
+            if st.height.is_auto() && !matches!(b.kind, Kind::Image(_)) {
                 b.h = b.h.max(cb.h - t - bo - b.m[0] - b.m[2]);
             }
         }
