@@ -24,6 +24,7 @@ enum Msg {
 
 enum Prompt {
     Open,
+    Search,
     Find,
     Input(NodeId),
 }
@@ -77,7 +78,18 @@ struct App {
     hops: u32,
 }
 
-const KEYS: &str = " j/k scroll  f follow  o open  H/L back/fwd  / find  ? help  q quit";
+const KEYS: &str = " j/k scroll  f follow  s search  o open  H/L back/fwd  / find  ? help  q quit";
+
+const WELCOME: &[&str] = &[
+    "Type a query and press Enter.",
+    "",
+    "f       Follow a result by its label",
+    "H       Go back to the results",
+    "s       Start a new search",
+    "",
+    "Esc cancels. Then o opens a URL or file,",
+    "and q quits.",
+];
 
 const HELP: &[&str] = &[
     "weft keys",
@@ -90,6 +102,7 @@ const HELP: &[&str] = &[
     "f                  follow: show a letter on each link, button and field",
     "F                  open the page's article list (feed), if it has one",
     "mouse click        activate what is under the pointer",
+    "s                  search the web with DuckDuckGo Lite",
     "o / O              open an address / edit the current address",
     "H / L              back / forward",
     "r                  reload",
@@ -666,12 +679,17 @@ impl App {
                     }
                 }
                 KeyCode::Enter => match kind {
-                    Prompt::Open => {
-                        if !text.trim().is_empty() {
-                            match crate::to_url(&text) {
-                                Ok(u) => self.navigate(u, None),
-                                Err(e) => self.status = e,
-                            }
+                    Prompt::Open if text.trim().is_empty() => {}
+                    Prompt::Search if text.trim().is_empty() => self.mode = Mode::Prompt(kind, String::new()),
+                    Prompt::Open | Prompt::Search => {
+                        let url = if matches!(kind, Prompt::Search) {
+                            crate::search_url(&text)
+                        } else {
+                            crate::to_url(&text)
+                        };
+                        match url {
+                            Ok(u) => self.navigate(u, None),
+                            Err(e) => self.status = e,
                         }
                     }
                     Prompt::Find => self.find(&text),
@@ -716,6 +734,7 @@ impl App {
                         Some(u) => self.navigate(u, None),
                         None => self.status = "This page does not offer an article list".into(),
                     },
+                    KeyCode::Char('s') => self.mode = Mode::Prompt(Prompt::Search, String::new()),
                     KeyCode::Char('o') => self.mode = Mode::Prompt(Prompt::Open, String::new()),
                     KeyCode::Char('O') | KeyCode::Char('e') => {
                         let u = self.page().map(|p| p.url.to_string()).unwrap_or_default();
@@ -803,9 +822,12 @@ impl App {
             Some(p) => format!(" weft  {}", p.url),
             None => " weft".to_string(),
         };
-        let total = self.out.as_ref().map(|o| o.canvas.rows.len() as i32).unwrap_or(0);
-        let pct = if self.max_scroll() > 0 { self.sy * 100 / self.max_scroll() } else { 100 };
-        self.bar(&mut out, 0, &title, &format!(" {}% of {} ", pct, total), bar_fg, bar_bg);
+        let progress = self.out.as_ref().map(|o| {
+            let max = self.max_scroll();
+            let pct = if max > 0 { self.sy * 100 / max } else { 100 };
+            format!(" {}% of {} ", pct, o.canvas.rows.len())
+        }).unwrap_or_default();
+        self.bar(&mut out, 0, &title, &progress, bar_fg, bar_bg);
         let vh = self.view_h();
         let hints: Vec<(i32, i32, &str)> = match &self.mode {
             Mode::Hints(typed, labels) => labels
@@ -863,6 +885,9 @@ impl App {
             out.extend(l.chars().take(room));
         }
         match &self.mode {
+            Mode::Prompt(Prompt::Search, _) if self.hist.is_empty() && self.w >= 46 && vh >= WELCOME.len() as i32 + 2 => {
+                self.popup(&mut out, WELCOME, None);
+            }
             Mode::Help => self.popup(&mut out, HELP, None),
             Mode::Select(_, opts, sel) => {
                 let lines: Vec<&str> = opts.iter().map(|(_, t)| t.as_str()).collect();
@@ -877,6 +902,8 @@ impl App {
             Mode::Prompt(kind, text) => {
                 let label = match kind {
                     Prompt::Open => " Open: ".to_string(),
+                    Prompt::Search if self.w < 32 => " Search: ".to_string(),
+                    Prompt::Search => " Search DuckDuckGo: ".to_string(),
                     Prompt::Find => " Find: ".to_string(),
                     Prompt::Input(n) => {
                         let name = self.page().and_then(|p| {
@@ -970,7 +997,7 @@ fn restore() {
     let _ = terminal::disable_raw_mode();
 }
 
-pub fn run(args: &Args, start: Url, theme: Theme) -> Result<(), String> {
+pub fn run(args: &Args, start: Option<Url>, theme: Theme) -> Result<(), String> {
     let (tx, rx) = channel();
     let (w, h) = terminal::size().map_err(|e| e.to_string())?;
     let tc = std::env::var("COLORTERM").map(|v| v.contains("truecolor") || v.contains("24bit")).unwrap_or(false)
@@ -1025,7 +1052,10 @@ pub fn run(args: &Args, start: Url, theme: Theme) -> Result<(), String> {
         restore();
         hook(info);
     }));
-    app.navigate(start, None);
+    match start {
+        Some(url) => app.navigate(url, None),
+        None => app.mode = Mode::Prompt(Prompt::Search, String::new()),
+    }
     let fixed_w = args.width;
     let mut dirty = true;
     let res = (|| -> std::io::Result<()> {
@@ -1034,7 +1064,7 @@ pub fn run(args: &Args, start: Url, theme: Theme) -> Result<(), String> {
                 app.on_msg(msg);
                 dirty = true;
             }
-            if !app.replay.is_empty() && app.loading.is_none() && !app.hist.is_empty() {
+            if !app.replay.is_empty() && app.loading.is_none() {
                 let now = Instant::now();
                 match app.replay_at {
                     None => app.replay_at = Some(now + Duration::from_millis(400)),

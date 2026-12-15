@@ -26,9 +26,13 @@ use url::Url;
 
 const HELP: &str = "weft - view websites in the terminal
 
-Usage: weft [OPTIONS] <URL or file>
+Usage: weft [OPTIONS] [URL or file]
+
+Run weft without an address in a terminal to start a web search.
+Press s to search from any page, f to follow a link, and H to go back.
 
 Options:
+  -s, --search <QUERY> Search DuckDuckGo Lite (quote multi-word queries)
   --dump               Print the rendered page and exit
   --width <N>          Page width in characters (default: terminal width)
   --images <MODE>      pixels (default where the terminal supports it), ascii, blocks, or off
@@ -66,7 +70,7 @@ fn uninstall() -> ! {
 }
 
 pub struct Args {
-    pub url: Option<String>,
+    start: Option<Url>,
     pub dump: bool,
     pub width: Option<i32>,
     pub opts: Opts,
@@ -81,7 +85,7 @@ pub struct Args {
 
 fn parse_args() -> Result<Args, String> {
     let mut a = Args {
-        url: None,
+        start: None,
         dump: false,
         width: None,
         opts: Opts { images: ImgMode::Ascii, dark: true, terminal_colors: true, pinned: true, aspect: 0.5 },
@@ -93,10 +97,21 @@ fn parse_args() -> Result<Args, String> {
         images_set: false,
         keys: String::new(),
     };
+    let mut set_start = |url| {
+        if a.start.is_some() {
+            return Err("expected a single address, file or search query".to_string());
+        }
+        a.start = Some(url);
+        Ok(())
+    };
     let mut it = std::env::args().skip(1);
     while let Some(arg) = it.next() {
         let mut val = |name: &str| it.next().ok_or(format!("{} needs a value", name));
         match arg.as_str() {
+            "-s" | "--search" => {
+                let query = val("--search")?;
+                set_start(search_url(&query)?)?;
+            }
             "--dump" => a.dump = true,
             "--width" => a.width = Some(val("--width")?.parse().map_err(|_| "--width needs a number")?),
             "--images" => {
@@ -126,10 +141,18 @@ fn parse_args() -> Result<Args, String> {
             }
             "--uninstall" => uninstall(),
             s if s.starts_with('-') && s.len() > 1 => return Err(format!("unknown option: {}", s)),
-            _ => a.url = Some(arg),
+            _ => set_start(to_url(&arg)?)?,
         }
     }
     Ok(a)
+}
+
+fn search_url(query: &str) -> Result<Url, String> {
+    let query = query.trim();
+    if query.is_empty() {
+        return Err("Enter a search query".into());
+    }
+    Url::parse_with_params("https://lite.duckduckgo.com/lite/", [("q", query)]).map_err(|e| e.to_string())
 }
 
 pub fn to_url(s: &str) -> Result<Url, String> {
@@ -197,17 +220,6 @@ fn run() -> i32 {
             return 2;
         }
     };
-    let Some(target) = args.url.clone() else {
-        print!("{}", HELP);
-        return 2;
-    };
-    let url = match to_url(&target) {
-        Ok(u) => u,
-        Err(e) => {
-            eprintln!("weft: {}", e);
-            return 2;
-        }
-    };
     let tty = std::io::stdout().is_terminal();
     let interactive = !args.dump && tty;
     let ansi = args.color == "always" || (tty && args.color != "never");
@@ -215,7 +227,14 @@ fn run() -> i32 {
     let query = tty && std::io::stdin().is_terminal() && args.opts.terminal_colors;
     let theme = Theme::detect(query, args.scheme);
     args.opts.dark = args.scheme.unwrap_or(theme.dark);
-    let res = if interactive { tui::run(&args, url, theme) } else { dump(&args, url, theme) };
+    let res = match (interactive, args.start.take()) {
+        (true, start) => tui::run(&args, start, theme),
+        (false, Some(url)) => dump(&args, url, theme),
+        (false, None) => {
+            print!("{}", HELP);
+            return 2;
+        }
+    };
     if let Err(e) = res {
         eprintln!("weft: {}", e);
         return 1;

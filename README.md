@@ -23,10 +23,22 @@ cargo install --git https://github.com/ldkhang1201/weft
 ## Usage
 
 ```sh
+weft                                 # start at the web search prompt
+weft -s "rust programming language"   # go straight to search results
 weft example.com                     # interactive TUI
 weft --dump --width 100 example.com  # print the rendered page and exit
 weft --dump page.html                # render a local file, no network
 ```
+
+Run `weft` in a terminal, type a query, and press Enter to search DuckDuckGo
+Lite. On any page, press `s` to start another search. Press Esc to cancel.
+
+Scroll with `j` and `k`. To open a result, click its title or press `f` and
+type the letters shown beside it. Press `H` to return to the results or
+`L` to go forward. Use `/` to find text on the current page.
+
+You can also use `-s` or `--search` with `--dump` to print the results.
+Quote multi-word queries so the shell passes them as one argument.
 
 Options: `--images pixels|ascii|blocks|off`, `--color always|auto|never`,
 `--light`, `--dark`, `--ascii` (plain ASCII output), `--width N`, `--user-agent S`.
@@ -37,9 +49,8 @@ link, border, and panel contrast. If the terminal can't report its colors,
 Weft checks `COLORFGBG` and otherwise assumes a dark background. Use `--light`
 or `--dark` to override the site's `prefers-color-scheme` setting.
 
-In the TUI, press `?` for the key list: `j/k` scroll, `f` follow links,
-`o` open an address, `H/L` back/forward, `/` find in page, `i` cycle image
-modes, `q` quit.
+In the TUI, press `o` to open an address or file, `i` to cycle image
+modes, `?` for the key list, and `q` to quit.
 
 ## Status
 
