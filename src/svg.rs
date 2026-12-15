@@ -4,6 +4,11 @@ use crate::values::Color;
 use resvg::{tiny_skia, usvg};
 
 pub fn rasterize(data: &[u8]) -> Option<Img> {
+    // External diagrams need enough pixels for labels on a full-width figure.
+    render(data, 1000.0)
+}
+
+fn render(data: &[u8], max_width: f32) -> Option<Img> {
     let opt = usvg::Options::default();
     let tree = usvg::Tree::from_data(data, &opt, &usvg::Resolvers::default()).ok()?;
     let size = tree.size();
@@ -11,8 +16,8 @@ pub fn rasterize(data: &[u8]) -> Option<Img> {
     if w < 1.0 || h < 1.0 {
         return None;
     }
-    let s = (w * 2.0).clamp(64.0, 400.0) / w;
-    let pw = ((w * s).ceil() as u32).clamp(1, 800);
+    let s = ((w * 2.0).clamp(64.0, max_width) / w).min(2400.0 / h);
+    let pw = ((w * s).ceil() as u32).clamp(1, max_width as u32);
     let ph = ((h * s).ceil() as u32).clamp(1, 2400);
     let mut pm = tiny_skia::Pixmap::new(pw, ph)?;
     resvg::render(&tree, tiny_skia::Transform::from_scale(s, s), &mut pm.as_mut());
@@ -90,7 +95,7 @@ pub fn inline(doc: &Document, node: NodeId, color: Color) -> Option<Img> {
     let hex = format!("#{:02x}{:02x}{:02x}", color.r, color.g, color.b);
     let mut out = String::new();
     write(doc, node, &hex, true, &mut out);
-    rasterize(out.as_bytes())
+    render(out.as_bytes(), 400.0)
 }
 
 pub fn natural_width(doc: &Document, node: NodeId) -> Option<f32> {

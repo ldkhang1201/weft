@@ -29,7 +29,7 @@ fn tracks_for(st: &Style, cw: i32, gap: i32) -> (Vec<Track>, Names) {
             let n = ((cw + gap) / (mw + gap)).max(1) as usize;
             (vec![Track::fr(1.0); n], none)
         }
-        GridTemplate::None => match &st.grid_areas {
+        GridTemplate::None | GridTemplate::Subgrid => match &st.grid_areas {
             Some(a) => (vec![Track::fr(1.0); a.first().map(|r| r.len()).unwrap_or(1).max(1)], none),
             None => (vec![Track::fr(1.0)], none),
         },

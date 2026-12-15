@@ -368,7 +368,7 @@ impl<'a> Builder<'a> {
                 out.push(Child::Item(Item::Brk));
                 return;
             }
-            "img" => {
+            tag @ ("img" | "object") => {
                 let img = self.opts.img_src.get(&node).and_then(|u| self.opts.images.get(u));
                 let alt = self.doc.attr(node, "alt").unwrap_or("").trim();
                 let short = img.is_some_and(|i| st.height.px(None).unwrap_or(i.h as f32) < 44.0 && i.w as f32 >= i.h as f32 * 2.5);
@@ -377,6 +377,7 @@ impl<'a> Builder<'a> {
                         let b = LBox::new(Some(node), st.clone(), Kind::Image(img.clone()));
                         self.push_level(b, disp, out);
                     }
+                    _ if tag == "object" => self.children(node, &st, out, flex_parent, bg),
                     _ => {
                         let alt = self.doc.attr(node, "alt").unwrap_or("").trim().to_string();
                         let px = st.width.px(None).or_else(|| self.doc.attr(node, "width").and_then(|w| w.trim().parse::<f32>().ok()));

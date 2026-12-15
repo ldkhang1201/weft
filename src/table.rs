@@ -38,7 +38,7 @@ fn join(b: &mut LBox, mut caps: Vec<LBox>, rows: Vec<LBox>) {
     b.content = Content::Blocks(caps);
 }
 
-fn measure(rows: &mut [LBox], cx: &mut Cx) -> Info {
+fn measure(rows: &mut [LBox], cx: &mut Cx, compact: bool) -> Info {
     let nrows = rows.len();
     let mut owner: Vec<Vec<u32>> = vec![Vec::new(); nrows];
     let mut place = Vec::with_capacity(nrows);
@@ -84,6 +84,10 @@ fn measure(rows: &mut [LBox], cx: &mut Cx) -> Info {
             for (k, cell) in cells_mut(&mut rows[r]).iter_mut().enumerate() {
                 let (c, cs, _) = place[r][k];
                 cell.no_border = ruled;
+                if cell.squeeze != compact {
+                    cell.squeeze = compact;
+                    cell.iw = None;
+                }
                 let (mn, mx) = intrinsic(cell, cx);
                 if pass == 0 && cs == 1 {
                     min[c] = min[c].max(mn);
@@ -116,7 +120,7 @@ fn chrome(b: &LBox, info: &Info) -> i32 {
 
 pub fn table_intrinsic(b: &mut LBox, cx: &mut Cx) -> (i32, i32) {
     let (caps, mut rows) = split(b);
-    let info = measure(&mut rows, cx);
+    let info = measure(&mut rows, cx, false);
     b.no_border = info.vlines || info.hlines;
     resolve_edges(b, 0);
     let ch = chrome(b, &info);
@@ -163,15 +167,19 @@ fn shift(b: &mut LBox, dy: i32) {
 
 pub fn layout_table(b: &mut LBox, cb_w: i32, forced_w: Option<i32>, cx: &mut Cx) {
     let (mut caps, mut rows) = split(b);
-    let info = measure(&mut rows, cx);
+    let mut info = measure(&mut rows, cx, false);
     let ruled = info.vlines || info.hlines;
     b.no_border = ruled;
     resolve_edges(b, cb_w);
     let n = info.ncols;
     let ch = chrome(b, &info);
+    let avail = (cb_w - b.m[1] - b.m[3]).max(0);
+    // Remove cell padding before wrapping data or losing columns to clipping.
+    if info.min.iter().sum::<i32>() + ch > avail {
+        info = measure(&mut rows, cx, true);
+    }
     let smin: i32 = info.min.iter().sum();
     let smax: i32 = info.max.iter().sum();
-    let avail = (cb_w - b.m[1] - b.m[3]).max(0);
     let specified = forced_w.or_else(|| spec_w(b, cb_w).map(|w| clamp_w(b, w, cb_w)));
     let mut cap_min = 0;
     for cap in caps.iter_mut() {
@@ -188,7 +196,12 @@ pub fn layout_table(b: &mut LBox, cb_w: i32, forced_w: Option<i32>, cx: &mut Cx)
     };
     let budget = (target - ch).max(0);
     let mut cols = vec![0; n];
-    let soft: Vec<i32> = info.min.iter().map(|m| (*m).min(16)).collect();
+    // Keep short values intact and let the widest columns wrap first.
+    let mut cap = 16;
+    while cap > 1 && info.min.iter().map(|m| (*m).min(cap)).sum::<i32>() + ch > avail {
+        cap -= 1;
+    }
+    let soft: Vec<i32> = info.min.iter().map(|m| (*m).min(cap)).collect();
     let ssoft: i32 = soft.iter().sum();
     let want = specified.unwrap_or(avail).min(avail.max(ssoft + ch));
     if n > 0 && smin + ch > want && ssoft < smin {

@@ -152,12 +152,16 @@ pub fn resolve_edges(b: &mut LBox, cb_w: i32) {
         let p = b.style.padding[i].px(base).unwrap_or(0.0).max(0.0);
         b.m[i] = if horiz { hx(m) } else { vsp(m) };
         b.pd[i] = if horiz { hx(p) } else { vsp(p) };
+        // A small inline padding can be the only gap between a label and its caption.
+        if horiz && b.inline_level && b.style.display == Display::InlineBlock && p > 0.0 {
+            b.pd[i] = b.pd[i].max(1);
+        }
         b.bd[i] = if !b.no_border && b.style.border[i].visible() { 1 } else { 0 };
     }
     if b.squeeze {
         for i in [1, 3] {
             b.m[i] = b.m[i].min(1);
-            b.pd[i] = b.pd[i].min(1);
+            b.pd[i] = if b.cell { 0 } else { b.pd[i].min(1) };
         }
     }
     if b.inline_level && !matches!(b.kind, Kind::Table) {
@@ -943,7 +947,7 @@ fn layout_inline(b: &mut LBox, cw: i32, cpos: Pos, cx: &mut Cx) -> i32 {
     lines.start_line();
     for t in toks {
         match t {
-            Tok::Word { text, w, si, nowrap } => lines.word(text, w, si, nowrap),
+            Tok::Word { text, w, si, nowrap } => lines.word(text, w, si, nowrap && !(b.cell && b.squeeze)),
             Tok::Space { si, nobreak } => {
                 if !lines.line.is_empty() && lines.pending.is_none() {
                     lines.pending = Some((si, nobreak));

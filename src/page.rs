@@ -77,6 +77,13 @@ enum Source {
 }
 
 fn pick_src(doc: &Document, n: NodeId) -> Option<String> {
+    if doc.tag(n) == "object" {
+        let mime = doc.attr(n, "type")?.trim();
+        if !mime.get(..6)?.eq_ignore_ascii_case("image/") {
+            return None;
+        }
+        return doc.attr(n, "data").map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned);
+    }
     let usable = |s: &str| {
         let s = s.trim();
         !s.is_empty() && !(s.starts_with("data:") && s.len() < 200)
@@ -250,7 +257,7 @@ pub fn build(f: &Fetcher, url: Url, html: &str, status: u16) -> Page {
                 sources.push(Source::Inline(text, doc.attr(n, "media").unwrap_or("").to_string()));
             }
             "script" => scripted = true,
-            "img" => {
+            "img" | "object" => {
                 if let Some(u) = pick_src(&doc, n).and_then(|s| base.join(&s).ok()) {
                     img_src.insert(n, u.to_string());
                 }

@@ -181,6 +181,7 @@ impl Track {
 #[derive(Clone, PartialEq, Debug)]
 pub enum GridTemplate {
     None,
+    Subgrid,
     List(Vec<Track>, Rc<Vec<Vec<String>>>),
     AutoRepeat(f32),
 }
@@ -295,7 +296,7 @@ impl Style {
             shrink: 1.0,
             basis: Len::Auto,
             order: 0,
-            gap: [Len::Px(0.0), Len::Px(0.0)],
+            gap: [Len::Auto, Len::Auto],
             grid_cols: GridTemplate::None,
             grid_areas: None,
             grid_col: (GridLine::Auto, GridLine::Auto),
@@ -571,7 +572,10 @@ fn track(tok: &str, vp: &Viewport) -> Option<Track> {
 
 fn tracks(v: &str, vp: &Viewport) -> GridTemplate {
     let l = v.to_ascii_lowercase();
-    if l == "none" || l.starts_with("subgrid") {
+    if l.starts_with("subgrid") {
+        return GridTemplate::Subgrid;
+    }
+    if l == "none" {
         return GridTemplate::None;
     }
     let mut out: Vec<Track> = Vec::new();
@@ -1422,12 +1426,12 @@ fn hints(doc: &Document, node: NodeId, el: &Element, st: &mut Style, vp: &Viewpo
         }
     };
     let tag = el.tag.as_str();
-    if matches!(tag, "img" | "table" | "td" | "th" | "col" | "iframe" | "video" | "hr" | "canvas" | "svg") {
+    if matches!(tag, "img" | "object" | "table" | "td" | "th" | "col" | "iframe" | "video" | "hr" | "canvas" | "svg") {
         if let Some(l) = get("width").and_then(dim) {
             st.width = l;
         }
     }
-    if matches!(tag, "img" | "td" | "th" | "iframe" | "video" | "canvas" | "svg") {
+    if matches!(tag, "img" | "object" | "td" | "th" | "iframe" | "video" | "canvas" | "svg") {
         if let Some(l) = get("height").and_then(dim) {
             st.height = l;
         }
@@ -1524,6 +1528,7 @@ address, article, aside, footer, header, hgroup, main, nav, section, figure, fig
 center, dir, menu, hr, search, optgroup, listing, plaintext, xmp { display: block }
 head, script, style, template, title, meta, link, base, datalist, param, source, track, area, noembed,
 noframes, rp, canvas, object, embed, map { display: none }
+object[type^="image/" i] { display: inline-block }
 math[display=block], .katex-display { display: block; text-align: center }
 [hidden] { display: none }
 dialog:not([open]) { display: none }
@@ -1766,6 +1771,17 @@ impl Engine {
         }
         if pseudo.is_some() {
             st.content.as_ref()?;
+        }
+        if st.grid_cols == GridTemplate::Subgrid {
+            if let Some(grid) = parent.filter(|s| matches!(s.display, Display::Grid | Display::InlineGrid)) {
+                if st.gap[1].is_auto() {
+                    st.gap[1] = grid.gap[1].clone();
+                }
+                // Full-width subgrids can reuse the parent's column definitions.
+                if matches!(st.grid_col, (GridLine::Line(1), GridLine::Line(-1))) {
+                    st.grid_cols = grid.grid_cols.clone();
+                }
+            }
         }
         if matches!(st.position, Position::Absolute | Position::Fixed) || st.float != Float::None {
             st.display = blockify(st.display);

@@ -63,6 +63,7 @@ fn render(doc: &Document, node: NodeId) -> Option<String> {
         "mi" | "mn" | "mo" | "ms" => doc.text(node).trim().to_string(),
         "mtext" => doc.text(node),
         "mspace" => " ".into(),
+        "mphantom" => String::new(),
         "math" | "mrow" | "mstyle" | "msqrt" => {
             let row = row_text(doc, kids)?;
             if tag == "msqrt" {
@@ -71,13 +72,29 @@ fn render(doc: &Document, node: NodeId) -> Option<String> {
                 row
             }
         }
-        "msub" | "msup" | "msubsup" => {
+        "msub" | "msup" | "msubsup" | "munder" | "mover" | "munderover" => {
             let mut base = render(doc, kids.next()?)?;
-            if tag != "msup" {
+            if !matches!(tag, "msup" | "mover") {
                 base.push_str(&script(&render(doc, kids.next()?)?, '_'));
             }
-            if tag != "msub" {
-                base.push_str(&script(&render(doc, kids.next()?)?, '^'));
+            if !matches!(tag, "msub" | "munder") {
+                let upper = render(doc, kids.next()?)?;
+                if tag == "mover" && matches!(upper.as_str(), "^" | "ˆ" | "\u{302}") {
+                    // Each terminal cell stores one character. Keep the hat
+                    // visible even when there is no precomposed glyph.
+                    if base.chars().count() == 1 {
+                        if let Some(c) =
+                            unicode_normalization::char::compose(base.chars().next()?, '\u{302}')
+                        {
+                            return Some(c.to_string());
+                        }
+                    }
+                    return Some(format!("hat({base})"));
+                }
+                if doc.attr(node, "accent") == Some("true") {
+                    return None;
+                }
+                base.push_str(&script(&upper, '^'));
             }
             base
         }
@@ -100,13 +117,28 @@ fn row_text(doc: &Document, kids: impl Iterator<Item = NodeId>) -> Option<String
         let spaced = infix
             && matches!(
                 part.as_str(),
-                "+" | "−" | "-" | "×" | "⋅" | "÷" | "=" | "≠" | "<" | ">" | "≤" | "≥" | "≈"
+                "+" | "−"
+                    | "-"
+                    | "×"
+                    | "∗"
+                    | "⋅"
+                    | "÷"
+                    | "="
+                    | "≠"
+                    | "<"
+                    | ">"
+                    | "≤"
+                    | "≥"
+                    | "≈"
             );
         if spaced {
             row.push(' ');
         }
         row.push_str(&part);
-        if spaced || (infix && part == "," && kids.peek().is_some_and(|&id| doc.tag(id) == "msub"))
+        let after_limit = matches!(doc.tag(c), "munder" | "munderover") && kids.peek().is_some();
+        if spaced
+            || after_limit
+            || (infix && part == "," && kids.peek().is_some_and(|&id| doc.tag(id) == "msub"))
         {
             row.push(' ');
         }

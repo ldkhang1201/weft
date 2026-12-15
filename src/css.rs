@@ -292,7 +292,7 @@ fn rule(prelude: &str, body: &str, conds: &Option<Arc<Vec<String>>>, out: &mut S
 
 fn import(rest: &str, out: &mut Sheet) {
     let rest = rest.trim();
-    let (url, media) = if rest.len() >= 4 && rest[..4].eq_ignore_ascii_case("url(") {
+    let (url, media) = if rest.as_bytes().get(..4).is_some_and(|s| s.eq_ignore_ascii_case(b"url(")) {
         match rest.find(')') {
             Some(e) => (rest[4..e].trim().trim_matches(|c| c == '"' || c == '\''), &rest[e + 1..]),
             None => return,
@@ -306,8 +306,20 @@ fn import(rest: &str, out: &mut Sheet) {
     } else {
         return;
     };
+    // Like @layer blocks, flatten imported layers in source order. Only
+    // the trailing media query should control whether the sheet applies.
+    let mut media = media.trim();
+    if media.get(..5).is_some_and(|s| s.eq_ignore_ascii_case("layer")) {
+        let tail = &media[5..];
+        if let Some(name) = tail.strip_prefix('(') {
+            let Some((_, rest)) = name.split_once(')') else { return };
+            media = rest.trim_start();
+        } else if tail.is_empty() || tail.starts_with(char::is_whitespace) {
+            media = tail.trim_start();
+        }
+    }
     if !url.is_empty() {
-        out.imports.push((url.to_string(), media.trim().to_string()));
+        out.imports.push((url.to_string(), media.to_string()));
     }
 }
 
