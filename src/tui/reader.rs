@@ -43,6 +43,10 @@ pub(super) struct Strip {
 }
 
 impl Strip {
+    pub(super) fn page_rows(&self, number: usize) -> Option<i32> {
+        self.sheets.get(&number).map(|s| s.rows)
+    }
+
     pub(super) fn clear(&mut self, out: &mut Vec<u8>, tmux: bool) {
         for sheet in self.sheets.values() {
             pix::delete(out, sheet.id, tmux);
@@ -153,6 +157,7 @@ impl App {
         }
 
         let vh = self.view_h();
+        self.restore_pixels(width.max(self.w), self.strip.sheets[&anchor].rows);
         let (top, y) = self.strip.position(anchor, self.sy, count, vh);
         self.pdf_mut().number = top;
         self.sy = y;

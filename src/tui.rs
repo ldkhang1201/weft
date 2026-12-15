@@ -1,4 +1,5 @@
 mod reader;
+mod resume;
 
 use crate::dom::NodeId;
 use crate::forms;
@@ -7,6 +8,7 @@ use crate::layout::{cwid, swidth};
 use crate::net::Fetcher;
 use crate::page::{self, Opts, Page};
 use crate::paint::{self, Canvas, Cell, Output, BOLD, CONT, FILLED};
+use crate::session::{self, Position};
 use crate::theme::{readable, Theme};
 use crate::values::Color;
 use crate::Args;
@@ -27,7 +29,7 @@ enum Msg {
 
 enum Loading {
     Pdf,
-    Page(String),
+    Page { url: String, remember: bool },
     Images(Vec<String>),
 }
 
@@ -48,6 +50,7 @@ enum Mode {
 }
 
 struct Entry {
+    remember: bool,
     page: Page,
     scroll: i32,
 }
@@ -65,6 +68,9 @@ struct App {
     truecolor: bool,
     theme: Theme,
     hist: Vec<Entry>,
+    saved: Option<Position>,
+    restoring: Option<Position>,
+    image_override: Option<bool>,
     cur: usize,
     out: Option<Output>,
     w: i32,
@@ -186,6 +192,9 @@ impl App {
     }
 
     fn scroll_to(&mut self, y: i32) {
+        if matches!(self.loading, Some(Loading::Images(_))) {
+            self.restoring = None;
+        }
         self.sy = y.clamp(0, self.max_scroll());
         self.pdf_at_line(self.sy);
     }
@@ -213,12 +222,17 @@ impl App {
         self.scroll_burst = Some(ScrollBurst { step, last: now, repeats });
     }
 
-    fn navigate(&mut self, url: Url, post: Option<String>) {
+    fn navigate(&mut self, url: Url) {
+        self.restoring = None;
+        self.load(url, None, true);
+    }
+
+    fn load(&mut self, url: Url, post: Option<String>, remember: bool) {
         self.epoch += 1;
         let epoch = self.epoch;
         let tx = self.tx.clone();
         let f = self.fetcher.clone();
-        self.loading = Some(Loading::Page(url.to_string()));
+        self.loading = Some(Loading::Page { url: url.to_string(), remember: remember && session::remember(&url) });
         self.status.clear();
         let _ = std::thread::Builder::new().stack_size(256 << 20).spawn(move || {
             let res = page::load(&f, &url, post.as_deref());
@@ -290,6 +304,7 @@ impl App {
         if let Some(a) = self.pending_anchor.take() {
             self.goto_anchor(&a);
         }
+        self.restore_text();
         if !self.matches.is_empty() {
             self.matches.clear();
         }
@@ -317,9 +332,11 @@ impl App {
                 }
                 match *res {
                     Ok(mut pg) => {
+                        let remember = matches!(self.loading, Some(Loading::Page { remember: true, .. }))
+                            && pg.status < 400 && session::remember(&pg.url);
                         if let Some(u) = pg.refresh.clone().filter(|_| self.hops < 3) {
                             self.hops += 1;
-                            self.navigate(u, None);
+                            self.load(u, None, remember);
                             return;
                         }
                         self.hops = 0;
@@ -330,17 +347,12 @@ impl App {
                         if self.hist.len() >= 30 {
                             self.hist.remove(0);
                         }
-                        self.pending_anchor = if let Some(pdf) = &mut pg.pdf {
-                            pdf.pixels = self.images;
-                            (!pdf.pixels).then(|| format!("page={}", pdf.number))
-                        } else {
-                            pg.url.fragment().map(|s| s.to_string())
-                        };
+                        self.prepare_view(&mut pg);
                         if pg.status >= 400 {
                             self.status = format!("The site answered with error {}", pg.status);
                         }
                         self.reset_pix();
-                        self.hist.push(Entry { page: pg, scroll: 0 });
+                        self.hist.push(Entry { page: pg, scroll: 0, remember });
                         self.cur = self.hist.len() - 1;
                         self.sy = 0;
                         self.sx = 0;
@@ -364,6 +376,7 @@ impl App {
                         }
                     }
                     Err(e) => {
+                        self.restoring = None;
                         self.loading = None;
                         if self.pdf_pixels() {
                             self.render_pdf();
@@ -383,7 +396,7 @@ impl App {
                     self.hist[self.cur].page.images.extend(images);
                     self.relayout_at.get_or_insert_with(|| Instant::now() + Duration::from_millis(250));
                 }
-                if remaining.is_empty() && self.relayout_at.is_some() {
+                if remaining.is_empty() && (self.relayout_at.is_some() || self.restoring.is_some()) {
                     self.rerender();
                 }
                 self.fetch_batch(remaining);
@@ -399,6 +412,7 @@ impl App {
         }
         self.epoch += 1;
         self.loading = None;
+        self.restoring = None;
         self.hist[self.cur].scroll = self.sy;
         self.reset_pix();
         self.sx = 0;
@@ -512,7 +526,7 @@ impl App {
             return;
         };
         match forms::submit(&p.doc, &p.base, &p.url, node) {
-            Some((url, body)) => self.navigate(url, body),
+            Some((url, body)) => self.load(url, body, false),
             None => self.status = "This control needs JavaScript, which weft does not run yet".into(),
         }
     }
@@ -546,7 +560,7 @@ impl App {
                             let frag = u.fragment().unwrap_or("").to_string();
                             self.goto_anchor(&frag);
                         } else {
-                            self.navigate(u, None);
+                            self.navigate(u);
                         }
                     }
                     Ok(u) => self.status = format!("weft cannot open {} links: {}", u.scheme(), href),
@@ -747,6 +761,7 @@ impl App {
                 }
                 KeyCode::Enter => match kind {
                     Prompt::Open if text.trim().is_empty() => {}
+                    Prompt::Search if text.is_empty() && self.hist.is_empty() && self.saved.is_some() => self.resume(),
                     Prompt::Search if text.trim().is_empty() => self.mode = Mode::Prompt(kind, String::new()),
                     Prompt::Open | Prompt::Search => {
                         let url = if matches!(kind, Prompt::Search) {
@@ -755,7 +770,7 @@ impl App {
                             crate::to_url(&text)
                         };
                         match url {
-                            Ok(u) => self.navigate(u, None),
+                            Ok(u) => self.navigate(u),
                             Err(e) => self.status = e,
                         }
                     }
@@ -800,7 +815,7 @@ impl App {
                     }
                     KeyCode::Char('f') => self.start_hints(),
                     KeyCode::Char('F') => match self.page().and_then(|p| p.feed.clone()) {
-                        Some(u) => self.navigate(u, None),
+                        Some(u) => self.navigate(u),
                         None => self.status = "This page does not offer an article list".into(),
                     },
                     KeyCode::Char('s') => self.mode = Mode::Prompt(Prompt::Search, String::new()),
@@ -813,7 +828,7 @@ impl App {
                     KeyCode::Char('L') => self.go_hist(1),
                     KeyCode::Char('r') => {
                         if let Some(u) = self.page().map(|p| p.url.clone()) {
-                            self.navigate(u, None);
+                            self.navigate(u);
                         }
                     }
                     KeyCode::Char('/') => self.mode = Mode::Prompt(Prompt::Find, String::new()),
@@ -834,6 +849,7 @@ impl App {
                         self.status = "Images off. No pixel support detected. Use --images on to override.".into();
                     }
                     KeyCode::Char('i') => {
+                        self.restoring = None;
                         self.images = !self.images;
                         if self.images {
                             self.load_images();
@@ -960,7 +976,14 @@ impl App {
         }
         match &self.mode {
             Mode::Prompt(Prompt::Search, _) if self.hist.is_empty() && self.w >= 46 && vh >= WELCOME.len() as i32 + 2 => {
-                self.popup(&mut out, WELCOME, None);
+                if let Some(saved) = &self.saved {
+                    let resume = format!("Enter   Resume {}", saved.label());
+                    let mut lines = WELCOME.to_vec();
+                    lines.insert(2, &resume);
+                    self.popup(&mut out, &lines, None);
+                } else {
+                    self.popup(&mut out, WELCOME, None);
+                }
             }
             Mode::Help => self.popup(&mut out, if self.pdf().is_some() { reader::HELP } else { HELP }, None),
             Mode::Select(_, opts, sel) => {
@@ -1007,7 +1030,7 @@ impl App {
                     Some(Loading::Pdf) if self.out.is_some() => String::new(),
                     Some(Loading::Pdf) => " Rendering PDF ".to_string(),
                     Some(Loading::Images(_)) => " Loading images ".to_string(),
-                    Some(Loading::Page(l)) => format!(" Loading {} ", l.chars().take((self.w / 2).max(8) as usize).collect::<String>()),
+                    Some(Loading::Page { url, .. }) => format!(" Loading {} ", url.chars().take((self.w / 2).max(8) as usize).collect::<String>()),
                     None => String::new(),
                 };
                 if self.status.is_empty() {
@@ -1086,7 +1109,14 @@ pub fn run(args: &Args, start: Option<Url>, theme: Theme) -> Result<(), String> 
     let tc = std::env::var("COLORTERM").map(|v| v.contains("truecolor") || v.contains("24bit")).unwrap_or(false)
         || std::env::var("TERM_PROGRAM").map(|v| matches!(v.as_str(), "ghostty" | "iTerm.app" | "WezTerm" | "kitty")).unwrap_or(false);
     let pix_ok = crate::pix::supported() || args.images == Some(true);
+    let saved = if !args.no_session && start.is_none() { session::read() } else { None };
+    if args.resume && saved.is_none() {
+        return Err("No saved reading position. Open a page or PDF in Weft first.".into());
+    }
     let mut app = App {
+        saved,
+        restoring: None,
+        image_override: args.images,
         fetcher: Fetcher::new(&args.ua),
         opts: args.opts,
         ascii: args.ascii,
@@ -1143,11 +1173,13 @@ pub fn run(args: &Args, start: Option<Url>, theme: Theme) -> Result<(), String> 
         });
     }
     match start {
-        Some(url) => app.navigate(url, None),
+        Some(url) => app.navigate(url),
+        None if args.resume => app.resume(),
         None => app.mode = Mode::Prompt(Prompt::Search, String::new()),
     }
     let fixed_w = args.width;
     let mut dirty = true;
+    let mut save_at = None;
     let res = (|| -> std::io::Result<()> {
         while !app.quit {
             while let Ok(msg) = app.rx.try_recv() {
@@ -1188,7 +1220,13 @@ pub fn run(args: &Args, start: Option<Url>, theme: Theme) -> Result<(), String> 
             }
             if dirty {
                 app.draw(&mut so)?;
+                if !args.no_session {
+                    save_at = Some(Instant::now() + Duration::from_secs(1));
+                }
                 dirty = false;
+            } else if save_at.is_some_and(|when| Instant::now() >= when) {
+                let _ = app.checkpoint();
+                save_at = None;
             }
             let wait = if app.loading.is_some() || app.relayout_at.is_some() || !app.replay.is_empty() { 40 } else { 250 };
             if !event::poll(Duration::from_millis(wait))? {
@@ -1232,11 +1270,15 @@ pub fn run(args: &Args, start: Option<Url>, theme: Theme) -> Result<(), String> 
                 }
             }
         }
-        app.reset_pix();
-        so.write_all(&app.outbox)?;
-        so.flush()?;
         Ok(())
     })();
+    // Save while the PDF strip still has the current page dimensions.
+    let saved = if args.no_session { Ok(()) } else { app.checkpoint() };
+    app.reset_pix();
+    let res = res.and_then(|()| so.write_all(&app.outbox)).and_then(|()| so.flush());
     restore();
+    if let Err(e) = saved {
+        eprintln!("weft: could not save reading position: {e}");
+    }
     res.map_err(|e| e.to_string())
 }

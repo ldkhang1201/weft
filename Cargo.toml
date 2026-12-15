@@ -1,6 +1,6 @@
 [package]
 name = "weft-browser"
-version = "1.5.1"
+version = "1.5.3"
 edition = "2021"
 description = "Terminal web browser that renders HTML/CSS as styled text and pixel images"
 license = "MIT"
@@ -19,7 +19,9 @@ path = "src/main.rs"
 html5ever = "0.27"
 markup5ever_rcdom = "0.3"
 ureq = { version = "2", features = ["gzip", "brotli", "cookies"] }
-url = "2"
+url = { version = "2", features = ["serde"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 encoding_rs = "0.8"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "ico", "pnm"] }
 crossterm = "0.28"

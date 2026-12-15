@@ -29,6 +29,7 @@ cargo install --git https://github.com/ldkhang1201/weft
 
 ```sh
 weft                              # Start at the search prompt
+weft --resume                     # Continue where you left off
 weft -s "rust iterators"          # Open search results directly
 weft https://doc.rust-lang.org    # Open a website
 weft ./index.html                 # Read a local file
@@ -53,6 +54,26 @@ the results.
 | `n` / `N` | Go to the next / previous match |
 | `i` | Toggle images |
 | `?` / `Esc` / `q` | Show help / cancel a prompt / quit |
+
+## Continue reading
+
+Run `weft --resume` (or `weft -r`) to reopen the last page or PDF.
+You can also launch `weft` and press **Enter** at the empty search prompt.
+Type a query there to start a new search instead.
+
+Weft saves your reading position after a short pause and when you quit.
+For PDFs it also remembers the page number, zoom, pan, colors, and text
+or pixel view. If the terminal size changes, Weft adjusts the position
+to the new layout. Use `weft --resume --images off` to resume in text view.
+
+Weft keeps one local record in `$XDG_STATE_HOME/weft/session.json`
+(default `~/.local/state/weft/session.json`). It includes the address,
+which can contain search terms, and view settings. Weft skips form
+submissions and URLs with embedded credentials. Dumps and pipes leave
+the record alone.
+
+- `weft --no-session example.com` skips reading and saving the record for this run.
+- `weft --clear-session` deletes the record.
 
 ## Read PDFs
 
